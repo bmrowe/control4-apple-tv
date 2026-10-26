@@ -7309,6 +7309,8 @@ local function fire_event(name)
   end
 end
 
+-- Navigators (tested on Halo and iOS) don't draw media info for a media_player
+-- device; it is sent anyway for UIs that might.
 function C4Driver.publish_now_playing()
   local now_playing = Companion.now_playing or {}
   C4Driver.update_property("Now Playing", Companion.render_now_playing(now_playing))
