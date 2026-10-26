@@ -4497,6 +4497,122 @@ function tests.app_list_current_app_and_now_playing_are_published()
   Properties = old_properties
 end
 
+local function mrp_state_message(state)
+  local PB = Driver.PB
+  return PB.field_varint(1, 4) .. PB.field_varint(4, 0) .. PB.field_message(9, state)
+end
+
+function tests.mrp_state_reads_times_artwork_and_the_playing_item()
+  local PB, B = Driver.PB, Driver.Bytes
+  local function double(field, hex) return PB.key(field, 1) .. B.from_hex(hex) end
+  local function float(field, hex) return PB.key(field, 5) .. B.from_hex(hex) end
+  local queued = PB.field_string(1, "next") .. PB.field_message(2, PB.field_string(1, "Up Next"))
+  local playing = PB.field_string(1, "item-7") .. PB.field_message(2, table.concat({
+    PB.field_string(1, "Pilot"),
+    PB.field_varint(27, 1),
+    double(14, "0000000000209c40"),  -- 1800.0
+    double(35, "0000000000404540"),  -- 42.5
+    float(39, "0000803f"),           -- 1.0
+    PB.field_string(63, "A Show"),
+    PB.field_varint(64, 2),
+    PB.field_string(80, "https://is1.mzstatic.com/image/thumb/x/{w}x{h}{c}.{f}"),
+  }))
+  local queue = PB.field_varint(1, 0) .. PB.field_message(2, queued) .. PB.field_message(2, playing)
+  local update = PB.extract_protocol_update(mrp_state_message(PB.field_message(3, queue) .. PB.field_varint(6, 1)))
+  assert_eq(update.title, "Pilot", "isCurrentlyPlaying beats location")
+  assert_eq(update.item_id, "item-7", "item id")
+  assert_eq(update.series, "A Show", "series")
+  assert_eq(update.duration, 1800, "duration")
+  assert_eq(update.elapsed, 42.5, "elapsed")
+  assert_eq(update.rate, 1, "rate")
+  assert_eq(update.media_type, 2, "media type")
+  assert_eq(update.playback_state, 1, "playback state")
+  assert_eq(update.artwork_url, "https://is1.mzstatic.com/image/thumb/x/600x600bb.jpg", "artwork template filled")
+
+  local info = PB.field_string(9, "Song") .. double(3, "0000000000209c40") .. double(4, "0000000000404540")
+  update = PB.extract_protocol_update(mrp_state_message(PB.field_message(1, info)))
+  assert_eq(update.duration, 1800, "NowPlayingInfo duration")
+  assert_eq(update.elapsed, 42.5, "NowPlayingInfo elapsed")
+
+  local patch_item = PB.field_string(1, "item-7") ..
+    PB.field_message(2, PB.field_string(70, "https://example.com/art.jpg"))
+  local patch = PB.field_varint(1, 56) .. PB.field_message(60, PB.field_message(1, patch_item))
+  update = PB.extract_protocol_update(patch)
+  assert_eq(update.partial, true, "content item update is a patch")
+  assert_eq(update.item_id, "item-7", "patch item id")
+  assert_eq(update.artwork_url, "https://example.com/art.jpg", "artworkURL fallback")
+  assert_eq(update.title, nil, "patch without a title")
+  assert_eq(PB.artwork_url("file:///private/art.png"), nil, "non-http artwork is ignored")
+end
+
+function tests.mrp_now_playing_reaches_the_media_player_proxy()
+  local old_c4, old_properties = C4, Properties
+  local sent, events = {}, {}
+  C4 = {
+    SendToProxy = function(_, binding, command, params) sent[#sent + 1] = { binding, command, params } end,
+    FireEvent = function(_, name) events[#events + 1] = name end,
+  }
+  Properties = {}
+  local Companion, C4Driver = Driver.Companion, Driver.C4Driver
+  local saved = { Companion.now_playing, Companion.current_app, Companion.playback_state,
+    Companion.proxy_play_state, Companion.media_info_key, Companion.announced_item }
+  Companion.now_playing, Companion.current_app = {}, { identifier = "com.apple.TVWatchList", name = "Apple TV" }
+  Companion.playback_state, Companion.proxy_play_state = nil, nil
+  Companion.media_info_key, Companion.announced_item = nil, nil
+
+  local ok, err = pcall(function()
+    C4Driver.handle_airplay_mrp_update({ title = "Pilot", series = "A Show", item_id = "item-7",
+      artwork_url = "https://example.com/a.jpg", playback_state = 1 })
+    assert_eq(sent[1][1], 5001, "media player proxy")
+    assert_eq(sent[1][2], "UPDATE_MEDIA_INFO", "media info sent")
+    assert_eq(sent[1][3].TITLE, "Pilot", "title")
+    assert_eq(sent[1][3].ARTIST, "A Show", "series stands in for artist")
+    assert_eq(sent[1][3].GENRE, "Apple TV", "app as genre")
+    assert_eq(sent[1][3].IMAGEURL, "https://example.com/a.jpg", "artwork")
+    assert_eq(sent[2][2], "PLAY", "play state")
+    assert_eq(Properties["Play State"], "Playing", "Play State property")
+    assert_eq(table.concat(events, ","), "Now Playing Changed,Playback Started", "events")
+
+    C4Driver.handle_airplay_mrp_update({ title = "Pilot", series = "A Show", item_id = "item-7" })
+    assert_eq(#sent, 2, "same item without artwork keeps it and sends nothing")
+
+    C4Driver.handle_airplay_mrp_update({ partial = true, item_id = "other", artwork_url = "https://x/y.jpg" })
+    assert_eq(#sent, 2, "patch for another item is ignored")
+
+    C4Driver.handle_airplay_mrp_update({ playback_state = 4 })
+    assert_eq(sent[3][2], "PAUSE", "interrupted reads as paused")
+    C4Driver.handle_airplay_mrp_update({ playback_state = 2 })
+    assert_eq(#sent, 3, "paused after interrupted sends nothing new")
+    C4Driver.handle_airplay_mrp_update({ playback_state = 0 })
+    assert_eq(Properties["Play State"], "Paused", "unknown state is ignored")
+
+    C4Driver.handle_airplay_mrp_update({ playback_state = 3 })
+    assert_eq(sent[4][2], "STOP", "stop")
+    assert_eq(sent[5][2], "UPDATE_MEDIA_INFO", "stop clears media info")
+    assert_eq(sent[5][3].TITLE, "", "cleared title")
+    assert_eq(sent[5][3].IMAGEURL, "", "cleared artwork")
+    assert_eq(Properties["Now Playing"], "Pilot", "property keeps the last title")
+
+    C4Driver.handle_airplay_mrp_update({ playback_state = 1 })
+    assert_eq(sent[7][3].TITLE, "Pilot", "resume republishes media info")
+    assert_eq(events[#events], "Playback Started", "resume fires Playback Started")
+    local announced = 0
+    for _, name in ipairs(events) do
+      if name == "Now Playing Changed" then announced = announced + 1 end
+    end
+    assert_eq(announced, 1, "resuming the same item is not a new item")
+
+    C4Driver.handle_airplay_mrp_update({ title = "Song" })
+    assert_eq(sent[#sent][3].IMAGEURL, "controller://driver/control4_apple_tv/icons/device/experience_512.png",
+      "no artwork falls back to the driver icon")
+  end)
+
+  Companion.now_playing, Companion.current_app, Companion.playback_state = saved[1], saved[2], saved[3]
+  Companion.proxy_play_state, Companion.media_info_key, Companion.announced_item = saved[4], saved[5], saved[6]
+  C4, Properties = old_c4, old_properties
+  if not ok then error(err, 0) end
+end
+
 function tests.app_list_populates_launch_app_dynamic_list_and_launches_selection()
   local old_properties = Properties
   local old_c4 = C4

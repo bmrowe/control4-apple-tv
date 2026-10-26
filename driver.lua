@@ -6011,6 +6011,7 @@ local PB_MESSAGE_TYPES = {
   [46] = "SET_NOW_PLAYING_CLIENT_MESSAGE",
   [47] = "SET_NOW_PLAYING_PLAYER_MESSAGE",
   [55] = "UPDATE_CLIENT_MESSAGE",
+  [56] = "UPDATE_CONTENT_ITEM_MESSAGE",
   [58] = "UPDATE_PLAYER_MESSAGE",
   [65] = "UPDATE_OUTPUT_DEVICE_MESSAGE",
   [72] = "SET_DEFAULT_SUPPORTED_COMMANDS_MESSAGE",
@@ -6063,6 +6064,16 @@ end
 
 function PB.varint_field(data, field)
   return PB.first_field(data, field, 0)
+end
+
+function PB.double_field(data, field)
+  local raw = PB.first_field(data, field, 1)
+  return raw and #raw == 8 and decode_float64_le(raw, 1) or nil
+end
+
+function PB.float_field(data, field)
+  local raw = PB.first_field(data, field, 5)
+  return raw and #raw == 4 and decode_float32_le(raw, 1) or nil
 end
 
 function PB.bool_text(value)
@@ -6132,18 +6143,42 @@ function PB.copy_content_metadata(data, target)
   if album and album ~= "" then target.album = album end
 end
 
-function PB.copy_playback_queue_metadata(data, target)
-  if not data or type(target) ~= "table" then return end
-  local ok, fields = pcall(PB.scan, data)
-  if not ok then return end
+-- The playing item: the one flagged isCurrentlyPlaying, else the one at location
+function PB.current_queue_item(queue)
+  if not queue then return nil end
+  local ok, fields = pcall(PB.scan, queue)
+  if not ok then return nil end
+  local items = {}
   for _, item in ipairs(fields) do
     if item.field == 2 and item.wire == 2 then
-      PB.copy_content_metadata(PB.first_field(item.value, 2, 2), target)
-      if target.title or target.artist or target.album then
-        return
-      end
+      local metadata = PB.first_field(item.value, 2, 2)
+      if metadata and PB.varint_field(metadata, 27) == 1 then return item.value end
+      items[#items + 1] = item.value
     end
   end
+  return items[(PB.varint_field(queue, 1) or 0) + 1] or items[1]
+end
+
+-- artworkIdentifier is usually an image URL template ({w}x{h}{c}.{f})
+function PB.artwork_url(value)
+  if type(value) ~= "string" or not value:match("^https?://") then return nil end
+  return (value:gsub("{w}", "600"):gsub("{h}", "600"):gsub("{c}", "bb"):gsub("{f}", "jpg"))
+end
+
+function PB.copy_content_item(item, target, with_text)
+  local id = PB.string_field(item, 1)
+  if id and id ~= "" then target.item_id = id end
+  local metadata = PB.first_field(item, 2, 2)
+  if not metadata then return end
+  if with_text then PB.copy_content_metadata(metadata, target) end
+  local series = PB.string_field(metadata, 63)
+  if series and series ~= "" then target.series = series end
+  target.duration = target.duration or PB.double_field(metadata, 14)
+  target.elapsed = target.elapsed or PB.double_field(metadata, 35)
+  target.rate = target.rate or PB.float_field(metadata, 39)
+  target.media_type = PB.varint_field(metadata, 64) or target.media_type
+  target.artwork_url = PB.artwork_url(PB.string_field(metadata, 80)) or
+    PB.artwork_url(PB.string_field(metadata, 70)) or target.artwork_url
 end
 
 function PB.summarize_playback_queue(data)
@@ -6251,13 +6286,17 @@ function PB.extract_protocol_update(data)
     if title and title ~= "" then update.title = title end
     if artist and artist ~= "" then update.artist = artist end
     if album and album ~= "" then update.album = album end
+    update.duration = update.duration or PB.double_field(info, 3)
+    update.elapsed = update.elapsed or PB.double_field(info, 4)
+    update.rate = update.rate or PB.float_field(info, 5)
   end
 
   local function copy_state_like(state)
     if not state then return end
     copy_now_playing_info(PB.first_field(state, 1, 2))
-    if not (update.title or update.artist or update.album) then
-      PB.copy_playback_queue_metadata(PB.first_field(state, 3, 2), update)
+    local item = PB.current_queue_item(PB.first_field(state, 3, 2))
+    if item then
+      PB.copy_content_item(item, update, not (update.title or update.artist or update.album))
     end
     local playback_state = PB.varint_field(state, 6)
     if playback_state ~= nil then update.playback_state = playback_state end
@@ -6272,13 +6311,23 @@ function PB.extract_protocol_update(data)
   elseif message_type == 46 or message_type == 55 then
     local inner = PB.first_field(data, message_type == 46 and 50 or 59, 2)
     copy_client(PB.first_field(inner or "", 1, 2))
+  elseif message_type == 56 then
+    -- UpdateContentItem patches fields of an item already announced
+    local inner = PB.first_field(data, 60, 2)
+    local item = PB.first_field(inner or "", 1, 2)
+    if item then
+      PB.copy_content_item(item, update, true)
+      update.partial = true
+    end
+    copy_client(PB.first_field(PB.first_field(inner or "", 2, 2) or "", 2, 2))
   elseif message_type == 72 then
     copy_state_like(PB.first_field(data, 75, 2))
   end
 
   update.message_type = message_type
-  if update.app_bundle or update.app_name or update.title or update.artist or update.album or update.playback_state ~= nil then
-    return update
+  for _, key in ipairs({ "app_bundle", "app_name", "title", "artist", "album", "playback_state",
+      "artwork_url", "duration", "elapsed", "item_id" }) do
+    if update[key] ~= nil then return update end
   end
   return nil
 end
@@ -7240,8 +7289,62 @@ function C4Driver.publish_current_app()
   C4Driver.update_property("Current App", Companion.render_current_app(Companion.current_app))
 end
 
+local NOW_PLAYING_FIELDS = { "title", "artist", "album", "series", "item_id", "artwork_url",
+  "duration", "elapsed", "rate", "media_type" }
+local PLAY_STATE_NAMES = { [0] = "Unknown", "Playing", "Paused", "Stopped", "Interrupted", "Seeking" }
+local PROXY_PLAY_STATES = { "PLAY", "PAUSE", "STOP", "PAUSE", "PLAY" }
+local PROXY_PLAY_EVENTS = { PLAY = "Playback Started", PAUSE = "Playback Paused", STOP = "Playback Stopped" }
+local DEFAULT_MEDIA_IMAGE = "controller://driver/control4_apple_tv/icons/device/experience_512.png"
+local PLAYER_PROXY = 5001
+
+local function send_to_player_proxy(command, params, ...)
+  if has_c4() and C4.SendToProxy then
+    pcall(C4.SendToProxy, C4, PLAYER_PROXY, command, params or {}, ...)
+  end
+end
+
+local function fire_event(name)
+  if has_c4() and C4.FireEvent then
+    pcall(C4.FireEvent, C4, name)
+  end
+end
+
 function C4Driver.publish_now_playing()
-  C4Driver.update_property("Now Playing", Companion.render_now_playing(Companion.now_playing))
+  local now_playing = Companion.now_playing or {}
+  C4Driver.update_property("Now Playing", Companion.render_now_playing(now_playing))
+  if Companion.playback_state == 3 then now_playing = {} end
+  local title = now_playing.title or ""
+  local info = { TITLE = title, ARTIST = "", ALBUM = "", GENRE = "", IMAGEURL = "" }
+  if title ~= "" then
+    info.ARTIST = now_playing.artist or now_playing.series or ""
+    info.ALBUM = now_playing.album or ""
+    info.GENRE = Companion.current_app and Companion.current_app.name or ""
+    info.IMAGEURL = now_playing.artwork_url or DEFAULT_MEDIA_IMAGE
+  end
+  local key = table.concat({ info.TITLE, info.ARTIST, info.ALBUM, info.GENRE, info.IMAGEURL }, "\n")
+  if key == Companion.media_info_key then return end
+  Companion.media_info_key = key
+  send_to_player_proxy("UPDATE_MEDIA_INFO", info, "COMMAND", true)
+  local item = title .. "\n" .. info.ARTIST
+  if title ~= "" and item ~= Companion.announced_item then
+    Companion.announced_item = item
+    fire_event("Now Playing Changed")
+  end
+end
+
+-- MRP PlaybackState: Unknown is not news, Interrupted reads as paused
+function C4Driver.set_playback_state(state)
+  if state == 0 or state == Companion.playback_state then return end
+  local stop_changed = (state == 3) ~= (Companion.playback_state == 3)
+  Companion.playback_state = state
+  C4Driver.update_property("Play State", PLAY_STATE_NAMES[state] or tostring(state))
+  local proxy_state = PROXY_PLAY_STATES[state] or "STOP"
+  if proxy_state ~= Companion.proxy_play_state then
+    Companion.proxy_play_state = proxy_state
+    send_to_player_proxy(proxy_state)
+    fire_event(PROXY_PLAY_EVENTS[proxy_state])
+  end
+  if stop_changed then C4Driver.publish_now_playing() end
 end
 
 function C4Driver.publish_app_list()
@@ -7305,13 +7408,27 @@ function C4Driver.handle_airplay_mrp_update(update)
       C4Driver.publish_now_playing()
     end
   end
-  if update.title or update.artist or update.album then
-    Companion.now_playing = {
-      title = update.title,
-      artist = update.artist,
-      album = update.album,
-    }
+  local current = Companion.now_playing or {}
+  if update.partial then
+    if update.item_id == nil or current.item_id == nil or update.item_id == current.item_id then
+      for _, field in ipairs(NOW_PLAYING_FIELDS) do
+        if update[field] ~= nil then current[field] = update[field] end
+      end
+      Companion.now_playing = current
+      C4Driver.publish_now_playing()
+    end
+  elseif update.title or update.artist or update.album then
+    local now_playing = {}
+    for _, field in ipairs(NOW_PLAYING_FIELDS) do now_playing[field] = update[field] end
+    -- a state update for the same item can omit the artwork it announced
+    if update.item_id and update.item_id == current.item_id then
+      now_playing.artwork_url = now_playing.artwork_url or current.artwork_url
+    end
+    Companion.now_playing = now_playing
     C4Driver.publish_now_playing()
+  end
+  if update.playback_state ~= nil then
+    C4Driver.set_playback_state(update.playback_state)
   end
 end
 
@@ -7998,7 +8115,7 @@ function C4Driver.reset_pairing()
   C4Driver.update_property("Launch App", "")
   C4Driver.update_property_list("Launch App", { "" })
   C4Driver.update_property("Current App", "")
-  C4Driver.update_property("Now Playing", "")
+  C4Driver.publish_now_playing()
   C4Driver.update_property("Pairing PIN", "")
   C4Driver.set_connection_state("Disconnected")
 end

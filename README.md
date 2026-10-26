@@ -24,6 +24,7 @@ Primary features:
 - Route Universal Minidriver selections to Apple TV `_launchApp`
 - Route Control4 remote commands to Apple TV `_hidC`
 - Optional handoff to the native Apple TV driver after Mini App launch for Halo push-to-talk
+- Now playing on Navigators (title, artist, app, artwork, play/pause state) from MRP over AirPlay
 
 Out of scope:
 
@@ -127,6 +128,17 @@ as proxy commands (`CONTROL4`, `PREV`) and for programming with no remote behind
   driver — on an already-awake Apple TV the tap is a real navigation event.
 - `Pairing PIN`: enter Apple TV pairing PINs here.
 - `Debug Mode`: prints diagnostic logs to Lua output.
+- `Play State`: the Apple TV's MRP playback state (`Playing`, `Paused`, `Stopped`, ...).
+
+## Programming Events
+
+- `Playback Started`, `Playback Paused`, `Playback Stopped`: the play state reported over
+  MRP changed (Interrupted counts as paused, Seeking as playing).
+- `Now Playing Changed`: a new title started; resuming the same title doesn't fire it.
+
+Now playing needs the AirPlay monitor (MRP rides the AirPlay data channel). The
+media_player proxy has no progress bar, so elapsed time and duration are parsed but not
+shown.
 
 ## Files
 

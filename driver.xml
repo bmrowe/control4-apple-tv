@@ -16,7 +16,28 @@
         <proxy proxybindingid="5001" name="Apple TV" image_source="c4z" large_image="icons/device_lg.png" small_image="icons/device_sm.png">media_player</proxy>
         <proxy proxybindingid="5002" name="Apple TV App Switcher" image_source="c4z" large_image="icons/apps_lg.png" small_image="icons/apps_sm.png">avswitch</proxy>
     </proxies>
-    <events />
+    <events>
+        <event>
+            <id>1</id>
+            <name>Playback Started</name>
+            <description>The Apple TV started or resumed playing</description>
+        </event>
+        <event>
+            <id>2</id>
+            <name>Playback Paused</name>
+            <description>The Apple TV paused</description>
+        </event>
+        <event>
+            <id>3</id>
+            <name>Playback Stopped</name>
+            <description>The Apple TV stopped playing</description>
+        </event>
+        <event>
+            <id>4</id>
+            <name>Now Playing Changed</name>
+            <description>A new title started playing</description>
+        </event>
+    </events>
     <capabilities>
         <has_discrete_mute_control>False</has_discrete_mute_control>
         <has_toggle_mute_control>False</has_toggle_mute_control>
@@ -540,6 +561,12 @@
             </property>
             <property>
                 <name>Now Playing</name>
+                <default />
+                <type>STRING</type>
+                <readonly>true</readonly>
+            </property>
+            <property>
+                <name>Play State</name>
                 <default />
                 <type>STRING</type>
                 <readonly>true</readonly>
