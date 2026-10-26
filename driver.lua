@@ -2173,8 +2173,8 @@ local function openssl_assert(value, err, label)
 end
 
 -- lua-openssl 0.8.5 refuses X25519 derive, but curve25519 maps onto curves it
--- does handle. Keygen: an Ed25519 key's scalar is X25519-clamped, and its
--- public y gives u = (1+y)/(1-y). Shared secret: ECDH on Wei25519 (x = u + A/3)
+-- does handle. Keygen: an RFC 8410 X25519 key imports and exports its public
+-- key, as Ed25519's does. Shared secret: ECDH on Wei25519 (x = u + A/3)
 -- from explicit-parameter DER keys. Each half is adopted only if it passes its
 -- known answers; twist and low-order peers fall back to the ladder.
 local function _resolve_native_x25519()
@@ -2198,21 +2198,15 @@ local function _resolve_native_x25519()
   end
   local native = {}
 
-  local pkcs8_ed = Bytes.from_hex("302e020100300506032b657004220420")
-  local function keygen_from_seed(seed)
-    local A = read(pkcs8_ed .. seed, true, "der"):get_public():export("der"):sub(-32)
-    local y = u_of(A)
-    return {
-      private_key = clamp(_sha512_bytes(seed):sub(1, 32)),
-      public_key = bn_to_le(fmul(fadd(_F1, y), finv(fsub(_F1, y))), 32),
-    }
+  local pkcs8_x = Bytes.from_hex("302e020100300506032b656e04220420")
+  local function keygen_from_scalar(k)
+    return { private_key = k, public_key = read(pkcs8_x .. k, true, "der"):get_public():export("der"):sub(-32) }
   end
-  local kat_seed = Bytes.from_hex("9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60")
-  local ran, pair = pcall(keygen_from_seed, kat_seed)
+  local alice = Bytes.from_hex("77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a")
+  local ran, pair = pcall(keygen_from_scalar, alice)
   if ran and type(pair) == "table"
-      and pair.private_key == Bytes.from_hex("307c83864f2833cb427a2ef1c00a013cfdff2768d980c0a3a520f006904de94f")
-      and pair.public_key == Bytes.from_hex("d85e07ec22b0ad881537c2f44d662d1a143cf830c57aca4305d85c7a90f6b62e") then
-    function native.keygen() return keygen_from_seed(OpenSSLCrypto.random_bytes(32)) end
+      and pair.public_key == Bytes.from_hex("8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a") then
+    function native.keygen() return keygen_from_scalar(OpenSSLCrypto.random_bytes(32)) end
   end
 
   if type(derive) == "function" then
@@ -2252,7 +2246,6 @@ local function _resolve_native_x25519()
         der(0xa1, der(0x03, "\0" .. G))), true, "der")
       return bn_to_le(fsub(_bn.text(derive(key, peer)), a3), 32)
     end
-    local alice = Bytes.from_hex("77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a")
     local bob = Bytes.from_hex("de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f")
     local twist = string.char(2) .. string.rep("\0", 31)
     local ran_dh, rfc, off_curve = pcall(function()
