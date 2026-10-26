@@ -24,7 +24,8 @@ Primary features:
 - Route Universal Minidriver selections to Apple TV `_launchApp`
 - Route Control4 remote commands to Apple TV `_hidC`
 - Optional handoff to the native Apple TV driver after Mini App launch for Halo push-to-talk
-- Now playing on Navigators (title, artist, app, artwork, play/pause state) from MRP over AirPlay
+- Now playing (title, artist, app, artwork, play state) from MRP over AirPlay, as
+  properties, programming events and proxy media info
 
 Out of scope:
 
@@ -136,9 +137,9 @@ as proxy commands (`CONTROL4`, `PREV`) and for programming with no remote behind
   MRP changed (Interrupted counts as paused, Seeking as playing).
 - `Now Playing Changed`: a new title started; resuming the same title doesn't fire it.
 
-Now playing needs the AirPlay monitor (MRP rides the AirPlay data channel). The
-media_player proxy has no progress bar, so elapsed time and duration are parsed but not
-shown.
+Now playing needs the AirPlay monitor (MRP rides the AirPlay data channel). Navigators
+don't draw media info for a media_player device (the native Apple TV and SHIELD drivers'
+cards are blank too), so the card stays generic; use the properties and events.
 
 ## Files
 
