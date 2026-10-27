@@ -7375,7 +7375,15 @@ local NOW_PLAYING_FIELDS = { "title", "artist", "album", "series", "item_id", "a
 local PLAY_STATE_NAMES = { [0] = "Unknown", "Playing", "Paused", "Stopped", "Interrupted", "Seeking" }
 local PROXY_PLAY_STATES = { "PLAY", "PAUSE", "STOP", "PAUSE", "PLAY" }
 local PROXY_PLAY_EVENTS = { PLAY = "Playback Started", PAUSE = "Playback Paused", STOP = "Playback Stopped" }
-local DEFAULT_MEDIA_IMAGE = "controller://driver/control4_apple_tv/icons/device/experience_512.png"
+-- The voice build installs as appleTV.c4z, so asset URLs follow the file name.
+function C4Driver.asset_url(path)
+  local name = "control4_apple_tv"
+  if has_c4() and C4.GetDriverFileName then
+    local ok, file = pcall(C4.GetDriverFileName, C4)
+    if ok and type(file) == "string" and file ~= "" then name = file:gsub("%.c4z$", "") end
+  end
+  return "controller://driver/" .. name .. "/" .. path
+end
 local PLAYER_PROXY = 5001
 
 local function send_to_player_proxy(command, params, ...)
@@ -7400,7 +7408,7 @@ function C4Driver.publish_now_playing()
     info.ARTIST = now_playing.artist or now_playing.series or ""
     info.ALBUM = now_playing.album or ""
     info.GENRE = Companion.current_app and Companion.current_app.name or ""
-    info.IMAGEURL = now_playing.artwork_url or DEFAULT_MEDIA_IMAGE
+    info.IMAGEURL = now_playing.artwork_url or C4Driver.asset_url("icons/device/experience_512.png")
   end
   local key = table.concat({ info.TITLE, info.ARTIST, info.ALBUM, info.GENRE, info.IMAGEURL }, "\n")
   if key == Companion.media_info_key then return end
@@ -7428,6 +7436,98 @@ function C4Driver.set_playback_state(state)
   end
   if stop_changed then C4Driver.publish_now_playing() end
 end
+
+-- Halo push-to-talk. AppleBridge creates the appled HAP remote, and Voice
+-- Coordinator the appletv voice target, only for appleTV.c4z devices that
+-- declare push-to-talk. The voice build is that file; this one never is.
+local Voice = {
+  selector_property = "Apple TV Selector",
+  status_property = "Voice Status",
+  not_activated = "Not Activated [0]",
+  ptt_url = "",
+  available = {},
+}
+
+function Voice.enabled()
+  if not (has_c4() and C4.GetCapability) then return false end
+  local ok, value = pcall(C4.GetCapability, C4, "push-to-talk")
+  return ok and string.upper(tostring(value or "")) == "TRUE"
+end
+
+function Voice.bridge_id()
+  if not (has_c4() and C4.GetDevicesByC4iName) then return nil end
+  local ok, devices = pcall(C4.GetDevicesByC4iName, C4, "AppleBridge.c4z")
+  return ok and type(devices) == "table" and tonumber((next(devices))) or nil
+end
+
+-- PersistData is shared with the native driver this build replaces, so its
+-- CurAppleTV selection carries over.
+function Voice.saved_selection()
+  return type(PersistData) == "table" and PersistData.CurAppleTV or nil
+end
+
+function Voice.activate(selection)
+  if not Voice.enabled() or not selection or selection == "" then return end
+  if type(PersistData) == "table" then PersistData.CurAppleTV = selection end
+  local bridge = Voice.bridge_id()
+  if not bridge then
+    C4Driver.update_property(Voice.status_property, "AppleBridge is not in the project")
+    return
+  end
+  Log.debug("voice: activating " .. selection .. " through AppleBridge " .. bridge)
+  C4:SendToDevice(bridge, "ACTIVATE", { REMOTE = selection, ID = C4:GetDeviceID() })
+end
+
+function Voice.set_ptt_url(url)
+  Voice.ptt_url = url or ""
+  if type(PersistData) == "table" then PersistData.PTT_URL = Voice.ptt_url end
+  send_to_player_proxy("SET_PTT_URL", { URL = Voice.ptt_url, Protocol = "Control4" })
+  C4Driver.update_property(Voice.status_property, Voice.ptt_url ~= "" and "Active" or "Not Active")
+end
+
+function Voice.init()
+  if not Voice.enabled() then return end
+  -- AppleBridge only resends ACTIVE on its next status, so restore the URL
+  -- a driver update would otherwise lose.
+  local saved_url = type(PersistData) == "table" and PersistData.PTT_URL or ""
+  if saved_url ~= "" then Voice.set_ptt_url(saved_url) end
+  Voice.activate((Properties and Properties[Voice.selector_property] ~= "" and
+    Properties[Voice.selector_property]) or Voice.saved_selection())
+end
+
+function Voice.on_active(params)
+  Voice.set_ptt_url(params.URL)
+  local name = Voice.available[tostring(params.ID or "")]
+  if name then
+    C4Driver.update_property(Voice.selector_property, name .. " [" .. tostring(params.ID) .. "]")
+  end
+end
+
+-- params maps HomeKit remote identifiers to Apple TV names.
+function Voice.on_available_changed(params)
+  Voice.available = {}
+  local items = {}
+  for id, name in pairs(params or {}) do
+    Voice.available[tostring(id)] = tostring(name)
+    items[#items + 1] = tostring(name) .. " [" .. tostring(id) .. "]"
+  end
+  table.sort(items)
+  table.insert(items, 1, Voice.not_activated)
+  C4Driver.update_property_list(Voice.selector_property, items)
+  local saved = Voice.saved_selection()
+  for _, item in ipairs(items) do
+    if saved and item == saved then
+      C4Driver.update_property(Voice.selector_property, saved)
+      Voice.activate(saved)
+    end
+  end
+end
+
+function Voice.target_config()
+  return Voice.enabled() and Voice.ptt_url or ""
+end
+
+C4Driver.Voice = Voice
 
 function C4Driver.publish_app_list()
   local rows = Companion.app_list_rows or {}
@@ -8637,7 +8737,7 @@ function C4Driver.init()
   Companion.app_list_rows = rows
   C4Driver.update_property("Pairing PIN", "")
   C4Driver.publish_app_list()
-  C4MiniApps.refresh_native_apple_tv_drivers()
+  if not Voice.enabled() then C4MiniApps.refresh_native_apple_tv_drivers() end
   C4Driver.load_persisted_credentials()
   C4Driver.load_persisted_airplay_credentials()
   Log.debug("driver init " .. Driver.VERSION)
@@ -8649,6 +8749,7 @@ function C4Driver.late_init()
   end
   C4MiniApps.register_rooms()
   C4Driver.add_variables()
+  Voice.init()
   Log.debug("driver late init")
 end
 
@@ -8690,6 +8791,28 @@ end
 
 OPC.Debug_Mode = function(value)
   DEBUGPRINT = (value == "On")
+end
+
+OPC.Apple_TV_Selector = function(value)
+  Voice.activate(value)
+end
+
+-- AppleBridge reports to the device it maps to a HAP remote.
+EC.ACTIVE = function(params) Voice.on_active(params or {}) end
+EC.NOT_ACTIVE = function() Voice.set_ptt_url("") end
+EC.AVAILABLE_CHANGED = function(params) Voice.on_available_changed(params) end
+EC.NOT_SUPPORTED = function() Log.error("AppleBridge: Apple TV voice is not supported on this controller") end
+
+-- Voice Coordinator reads these to build the room's appletv voice target.
+UIR.GET_PTT_URL = function()
+  if not Voice.enabled() then return "<PTT><URL></URL><Protocol></Protocol></PTT>" end
+  return "<PTT><URL>" .. Voice.ptt_url .. "</URL><Protocol>Control4</Protocol></PTT>"
+end
+UIR.GET_VOICE_TARGET_CONFIG = function()
+  return "<TargetConfig>" .. Voice.target_config() .. "</TargetConfig>"
+end
+UIR.GET_VOICE_TARGET_TYPE = function()
+  return "<TargetType>" .. (Voice.enabled() and "appletv" or "") .. "</TargetType>"
 end
 
 -- OSE: System event dispatch (DCP parses the event name automatically)

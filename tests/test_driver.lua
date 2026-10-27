@@ -4761,6 +4761,84 @@ function tests.conditionals_read_live_state()
   end)
 end
 
+local function with_voice_c4(push_to_talk, body)
+  local old_c4, old_properties, old_persist = C4, Properties, PersistData
+  local Voice = Driver.C4Driver.Voice
+  local saved_url, saved_available = Voice.ptt_url, Voice.available
+  local env = { device = {}, proxy = {}, lists = {} }
+  C4 = {
+    GetCapability = function(_, name) return name == "push-to-talk" and push_to_talk or nil end,
+    GetDevicesByC4iName = function(_, name) return name == "AppleBridge.c4z" and { [77] = "Apple Bridge" } or {} end,
+    GetDeviceID = function() return 1150 end,
+    GetDriverFileName = function() return push_to_talk and "appleTV.c4z" or "control4_apple_tv.c4z" end,
+    SendToDevice = function(_, id, cmd, params) env.device[#env.device + 1] = { id, cmd, params } end,
+    SendToProxy = function(_, binding, cmd, params) env.proxy[#env.proxy + 1] = { binding, cmd, params } end,
+    UpdatePropertyList = function(_, name, items) env.lists[name] = items end,
+  }
+  Properties, PersistData = {}, {}
+  Voice.ptt_url, Voice.available = "", {}
+  local ok, err = pcall(body, env, Voice)
+  Voice.ptt_url, Voice.available = saved_url, saved_available
+  C4, Properties, PersistData = old_c4, old_properties, old_persist
+  if not ok then error(err, 0) end
+end
+
+function tests.voice_build_activates_through_applebridge_and_answers_voice_coordinator()
+  with_voice_c4("True", function(env, Voice)
+    local url = "c4vc://3154225226@192.168.1.85:9251/"
+    PersistData.CurAppleTV = "Den [2]"
+    ExecuteCommand("AVAILABLE_CHANGED", { ["2"] = "Den", ["5"] = "Bedroom" })
+    assert_eq(env.lists["Apple TV Selector"], "Not Activated [0],Bedroom [5],Den [2]", "selector list")
+    assert_eq(Properties["Apple TV Selector"], "Den [2]", "the native driver's selection carries over")
+    assert_eq(env.device[1][1], 77, "sent to AppleBridge")
+    assert_eq(env.device[1][2], "ACTIVATE", "activate")
+    assert_eq(env.device[1][3].REMOTE, "Den [2]", "remote")
+    assert_eq(env.device[1][3].ID, 1150, "own device id")
+
+    ExecuteCommand("ACTIVE", { URL = url, ID = "2" })
+    assert_eq(env.proxy[1][2], "SET_PTT_URL", "proxy learns the PTT URL")
+    assert_eq(env.proxy[1][3].URL, url, "url")
+    assert_eq(env.proxy[1][3].Protocol, "Control4", "protocol")
+    assert_eq(Properties["Voice Status"], "Active", "status")
+    assert_eq(PersistData.PTT_URL, url, "url survives a driver update")
+    assert_eq(UIRequest("GET_VOICE_TARGET_TYPE", {}), "<TargetType>appletv</TargetType>", "target type")
+    assert_eq(UIRequest("GET_VOICE_TARGET_CONFIG", {}), "<TargetConfig>" .. url .. "</TargetConfig>", "config")
+    assert_eq(UIRequest("GET_PTT_URL", {}), "<PTT><URL>" .. url .. "</URL><Protocol>Control4</Protocol></PTT>",
+      "ptt url")
+
+    OnPropertyChanged("Apple TV Selector")
+    Properties["Apple TV Selector"] = "Bedroom [5]"
+    OnPropertyChanged("Apple TV Selector")
+    assert_eq(env.device[#env.device][3].REMOTE, "Bedroom [5]", "choosing another Apple TV activates it")
+    assert_eq(PersistData.CurAppleTV, "Bedroom [5]", "selection persisted")
+
+    ExecuteCommand("NOT_ACTIVE", {})
+    assert_eq(env.proxy[#env.proxy][3].URL, "", "not active clears the URL")
+    assert_eq(UIRequest("GET_VOICE_TARGET_CONFIG", {}), "<TargetConfig></TargetConfig>", "empty config")
+    assert_eq(Driver.C4Driver.asset_url("icons/x.png"), "controller://driver/appleTV/icons/x.png", "asset path")
+
+    Voice.ptt_url = ""
+    PersistData.PTT_URL = url
+    env.device = {}
+    Voice.init()
+    assert_eq(Voice.ptt_url, url, "init restores the saved URL")
+    assert_eq(env.device[1][3].REMOTE, "Bedroom [5]", "init reactivates the saved Apple TV")
+  end)
+end
+
+function tests.standard_build_stays_out_of_the_voice_path()
+  with_voice_c4(nil, function(env, Voice)
+    PersistData.CurAppleTV = "Den [2]"
+    Voice.init()
+    ExecuteCommand("AVAILABLE_CHANGED", { ["2"] = "Den" })
+    assert_eq(#env.device, 0, "never activates a HomeKit remote")
+    assert_eq(UIRequest("GET_VOICE_TARGET_TYPE", {}), "<TargetType></TargetType>", "no target type")
+    assert_eq(UIRequest("GET_PTT_URL", {}), "<PTT><URL></URL><Protocol></Protocol></PTT>", "no PTT")
+    assert_eq(Driver.C4Driver.asset_url("icons/x.png"), "controller://driver/control4_apple_tv/icons/x.png",
+      "asset path")
+  end)
+end
+
 function tests.app_list_populates_launch_app_dynamic_list_and_launches_selection()
   local old_properties = Properties
   local old_c4 = C4
