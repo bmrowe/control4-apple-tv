@@ -79,7 +79,10 @@ of device, so the Now Playing card stays generic; use the variables and events.
 
 ```sh
 lua tests/test_driver.lua
+python3 tools/package_driver.py
 ```
+
+The second command builds both `control4_apple_tv.c4z` and `appleTV.c4z`.
 
 - `driver.lua`: the driver, including the Companion, AirPlay/MRP and crypto code
 - `driver.xml`: the standard build's package definition; the voice build adds
