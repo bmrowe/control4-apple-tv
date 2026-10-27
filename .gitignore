@@ -14,8 +14,9 @@ nvidia example/
 pyatv driver example.lua
 pyatv-webserver.py
 
-# Local tools and probes; not published.
-tools/
+# Local tools and probes; not published, except the package builder.
+tools/*
+!tools/package_driver.py
 
 # Built driver packages.
 *.c4z
