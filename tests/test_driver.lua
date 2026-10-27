@@ -4118,10 +4118,17 @@ function tests.session_start_response_advances_to_session_active()
 	    { "_x", ti_start._x },
 	  }))))
 	
-	  local interest_frame = client.session:try_decode(writes[#writes])
-	  local interest = Driver.OPACK.decode(interest_frame.payload)
-  assert_table_has(interest, "_i", "_interest")
-  assert_eq(interest._t, 1, "interest is event message")
+	  local identifiers = {}
+	  for i = #writes - 3, #writes do
+	    identifiers[#identifiers + 1] = Driver.OPACK.decode(client.session:try_decode(writes[i]).payload)
+	  end
+  assert_table_has(identifiers[1], "_i", "_interest")
+  assert_eq(identifiers[1]._t, 1, "interest is event message")
+  assert_eq(identifiers[1]._c._regEvents[1], "_iMC", "media control events")
+  assert_eq(identifiers[2]._c._regEvents[1], "SystemStatus", "system status events")
+  assert_eq(identifiers[3]._c._regEvents[1], "TVSystemStatus", "tv system status events")
+  assert_table_has(identifiers[4], "_i", "FetchAttentionState")
+  assert_eq(identifiers[4]._t, 2, "attention state is a request")
 end
 
 function tests.reentrant_session_start_response_cannot_regress_active_state()
@@ -4611,6 +4618,147 @@ function tests.mrp_now_playing_reaches_the_media_player_proxy()
   Companion.proxy_play_state, Companion.media_info_key, Companion.announced_item = saved[4], saved[5], saved[6]
   C4, Properties = old_c4, old_properties
   if not ok then error(err, 0) end
+end
+
+local function with_driver_c4(body)
+  local old_c4, old_properties, old_set_timer = C4, Properties, SetTimer
+  local Companion, C4Driver = Driver.Companion, Driver.C4Driver
+  local saved = { Companion.attention_state, Companion.held_button, Companion.current_app,
+    Companion.announced_app, Companion.session_connected, Companion.proxy_play_state }
+  local saved_variables, saved_added = C4Driver.variables, C4Driver.variables_added
+  local env = { events = {}, variables = {}, timers = {} }
+  C4 = {
+    FireEvent = function(_, name) env.events[#env.events + 1] = name end,
+    AddVariable = function(_, name, value, var_type) env.variables[name] = { value, var_type } end,
+    SetVariable = function(_, name, value) env.variables[name][1] = value end,
+    SendToProxy = function() end,
+  }
+  SetTimer = function(name, delay, callback) env.timers[name] = { delay, callback } end
+  Properties = {}
+  Companion.attention_state, Companion.held_button, Companion.current_app = nil, nil, nil
+  Companion.announced_app, Companion.session_connected, Companion.proxy_play_state = nil, nil, nil
+  C4Driver.variables, C4Driver.variables_added = {}, false
+  local ok, err = pcall(body, env)
+  Companion.attention_state, Companion.held_button, Companion.current_app = saved[1], saved[2], saved[3]
+  Companion.announced_app, Companion.session_connected, Companion.proxy_play_state = saved[4], saved[5], saved[6]
+  C4Driver.variables, C4Driver.variables_added = saved_variables, saved_added
+  C4, Properties, SetTimer = old_c4, old_properties, old_set_timer
+  if not ok then error(err, 0) end
+end
+
+function tests.attention_state_drives_display_state_power_and_events()
+  with_driver_c4(function(env)
+    local C4Driver = Driver.C4Driver
+    C4Driver.add_variables()
+    assert_eq(env.variables.POWERED_ON[2], "BOOL", "power variable type")
+    local function report(id, state)
+      C4Driver.handle_companion_message({ _i = id, _t = 1, _c = { state = state } })
+    end
+
+    report("FetchAttentionState", 1)
+    assert_eq(Properties["Display State"], "Asleep", "first report sets the state")
+    assert_eq(env.variables.POWERED_ON[1], "0", "asleep is off")
+    assert_eq(#env.events, 0, "first report after load fires nothing")
+
+    report("TVSystemStatus", 3)
+    assert_eq(Properties["Display State"], "Awake", "awake")
+    assert_eq(env.variables.POWERED_ON[1], "1", "awake is on")
+    assert_eq(env.events[1], "Powered On", "wake fires Powered On")
+
+    report("SystemStatus", 2)
+    assert_eq(env.variables.DISPLAY_STATE[1], "Screensaver", "screensaver variable")
+    assert_eq(env.events[2], "Screensaver Started", "screensaver event")
+    report("SystemStatus", 2)
+    assert_eq(#env.events, 2, "a repeated state fires nothing")
+
+    report("SystemStatus", 4)
+    assert_eq(env.events[3], "Home Screen Shown", "home screen event")
+    report("SystemStatus", 1)
+    assert_eq(env.events[4], "Powered Off", "sleep fires Powered Off")
+    report("SystemStatus", 9)
+    assert_eq(Properties["Display State"], "Asleep", "unknown states are ignored")
+
+    C4Driver.note_companion_session("SESSION_ACTIVE")
+    assert_eq(env.variables.CONNECTED[1], "1", "connected variable")
+    assert_eq(env.events[5], "Apple TV Connected", "connected event")
+    C4Driver.note_companion_session("DISCONNECTED")
+    assert_eq(env.events[6], "Apple TV Disconnected", "disconnected event")
+    assert_eq(Driver.Companion.attention_state, 1, "display state survives a disconnect")
+  end)
+end
+
+function tests.app_changed_fires_after_the_first_app_and_sets_variables()
+  with_driver_c4(function(env)
+    local Companion, C4Driver = Driver.Companion, Driver.C4Driver
+    C4Driver.add_variables()
+    Companion.current_app = { identifier = "com.netflix.Netflix", name = "Netflix" }
+    C4Driver.publish_current_app()
+    assert_eq(env.variables.CURRENT_APP[1], "Netflix", "app name variable")
+    assert_eq(env.variables.CURRENT_APP_ID[1], "com.netflix.Netflix", "app id variable")
+    assert_eq(#env.events, 0, "the first app after load is not a change")
+    C4Driver.publish_current_app()
+    Companion.current_app = { identifier = "com.disney.disneyplus", name = "Disney+" }
+    C4Driver.publish_current_app()
+    assert_eq(table.concat(env.events, ","), "App Changed", "one change")
+  end)
+end
+
+function tests.held_button_releases_once_and_times_out()
+  with_driver_c4(function(env)
+    local Companion, C4Driver = Driver.Companion, Driver.C4Driver
+    local function last() return Companion.sent_messages[#Companion.sent_messages]._c end
+    Companion.sent_messages = {}
+    ReceivedFromProxy(5001, "RIGHT", { BEGIN = "1" })
+    assert_eq(last()._hBtS, 1, "long press holds the button down")
+    assert_eq(env.timers[Companion.hold_release_timer][1], 10000, "default Max Hold Time")
+    ReceivedFromProxy(5001, "RIGHT", { BEGIN = "1" })
+    assert_eq(#Companion.sent_messages, 1, "a repeated press is not resent")
+
+    ReceivedFromProxy(5001, "START_UP", {})
+    assert_eq(#Companion.sent_messages, 3, "a new press releases the old button first")
+    assert_eq(Companion.sent_messages[2]._c._hidC, 4, "right released")
+    assert_eq(Companion.sent_messages[2]._c._hBtS, 2, "release state")
+    assert_eq(last()._hidC, 1, "up pressed")
+
+    ReceivedFromProxy(5001, "END_RIGHT", {})
+    assert_eq(#Companion.sent_messages, 3, "a release for a button not held is dropped")
+
+    Properties["Max Hold Time"] = "3"
+    ReceivedFromProxy(5001, "STOP_UP", {})
+    ReceivedFromProxy(5001, "START_DOWN", {})
+    assert_eq(env.timers[Companion.hold_release_timer][1], 3000, "Max Hold Time property")
+    env.timers[Companion.hold_release_timer][2]()
+    assert_eq(last()._hidC, 2, "timeout releases the held button")
+    assert_eq(last()._hBtS, 2, "timeout release state")
+    assert_eq(env.events[#env.events], "Hold Timed Out", "timeout event")
+    local count = #Companion.sent_messages
+    ReceivedFromProxy(5001, "STOP_DOWN", {})
+    assert_eq(#Companion.sent_messages, count, "the late release is dropped")
+
+    ReceivedFromProxy(5001, "START_SELECT", {})
+    C4Driver.note_companion_session("SESSION_ACTIVE")
+    C4Driver.note_companion_session("DISCONNECTED")
+    assert_eq(Companion.held_button, nil, "a dropped session forgets the held button")
+  end)
+end
+
+function tests.conditionals_read_live_state()
+  with_driver_c4(function()
+    local Companion = Driver.Companion
+    Companion.proxy_play_state = "PLAY"
+    Companion.attention_state = 2
+    Companion.current_app = { identifier = "com.netflix.Netflix", name = "Netflix" }
+    assert_eq(TestCondition("IS_PLAYING", { VALUE = "Playing" }), true, "playing")
+    assert_eq(TestCondition("IS_PLAYING", { VALUE = "Not Playing" }), false, "not playing")
+    assert_eq(TestCondition("IS_PAUSED", { VALUE = "Not Paused" }), true, "not paused")
+    assert_eq(TestCondition("IS_SCREENSAVER", { VALUE = "On" }), true, "screensaver on")
+    assert_eq(TestCondition("IS_ASLEEP", { VALUE = "Awake" }), true, "awake")
+    assert_eq(TestCondition("IS_CONNECTED", { VALUE = "Connected" }), false, "not connected")
+    assert_eq(TestCondition("CURRENT_APP", { VALUE = " netflix ", LOGIC = "EQUAL" }), true, "app by name")
+    assert_eq(TestCondition("CURRENT_APP", { VALUE = "com.netflix.Netflix", LOGIC = "NOT_EQUAL" }), false,
+      "app by bundle id, negated")
+    assert_eq(TestCondition("NOPE", {}), false, "unknown conditional")
+  end)
 end
 
 function tests.app_list_populates_launch_app_dynamic_list_and_launches_selection()

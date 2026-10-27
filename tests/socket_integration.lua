@@ -207,6 +207,10 @@ client:receive(read_exact(transport, #ti_start_response))
 frame_type, payload = read_frame(accepted)
 local interest = decode_encrypted_message(client.session, frame_type, payload)
 assert_eq(interest._i, "_interest", "interest identifier")
+for _, expected in ipairs({ "_interest", "_interest", "FetchAttentionState" }) do
+  frame_type, payload = read_frame(accepted)
+  assert_eq(decode_encrypted_message(client.session, frame_type, payload)._i, expected, "startup " .. expected)
+end
 
 client:launch_app("com.netflix.Netflix")
 frame_type, payload = read_frame(accepted)

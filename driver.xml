@@ -37,7 +37,101 @@
             <name>Now Playing Changed</name>
             <description>A new title started playing</description>
         </event>
+        <event>
+            <id>5</id>
+            <name>Powered On</name>
+            <description>The Apple TV woke from sleep</description>
+        </event>
+        <event>
+            <id>6</id>
+            <name>Powered Off</name>
+            <description>The Apple TV went to sleep</description>
+        </event>
+        <event>
+            <id>7</id>
+            <name>Screensaver Started</name>
+            <description>The Apple TV screensaver started</description>
+        </event>
+        <event>
+            <id>8</id>
+            <name>Home Screen Shown</name>
+            <description>The Apple TV returned to the Home screen</description>
+        </event>
+        <event>
+            <id>9</id>
+            <name>App Changed</name>
+            <description>A different app is now on screen</description>
+        </event>
+        <event>
+            <id>10</id>
+            <name>Apple TV Connected</name>
+            <description>The control session with the Apple TV started</description>
+        </event>
+        <event>
+            <id>11</id>
+            <name>Apple TV Disconnected</name>
+            <description>The control session with the Apple TV ended</description>
+        </event>
+        <event>
+            <id>12</id>
+            <name>Hold Timed Out</name>
+            <description>A held button was released after Max Hold Time because no release arrived</description>
+        </event>
     </events>
+    <conditionals>
+        <conditional>
+            <id>1</id>
+            <name>IS_PLAYING</name>
+            <type>BOOL</type>
+            <condition_statement>Playback is</condition_statement>
+            <description>NAME playback is STRING</description>
+            <true_text>Playing</true_text>
+            <false_text>Not Playing</false_text>
+        </conditional>
+        <conditional>
+            <id>2</id>
+            <name>IS_PAUSED</name>
+            <type>BOOL</type>
+            <condition_statement>Playback is paused</condition_statement>
+            <description>NAME playback is STRING</description>
+            <true_text>Paused</true_text>
+            <false_text>Not Paused</false_text>
+        </conditional>
+        <conditional>
+            <id>3</id>
+            <name>IS_ASLEEP</name>
+            <type>BOOL</type>
+            <condition_statement>Apple TV is</condition_statement>
+            <description>NAME is STRING</description>
+            <true_text>Asleep</true_text>
+            <false_text>Awake</false_text>
+        </conditional>
+        <conditional>
+            <id>4</id>
+            <name>IS_SCREENSAVER</name>
+            <type>BOOL</type>
+            <condition_statement>Screensaver is</condition_statement>
+            <description>NAME screensaver is STRING</description>
+            <true_text>On</true_text>
+            <false_text>Off</false_text>
+        </conditional>
+        <conditional>
+            <id>5</id>
+            <name>IS_CONNECTED</name>
+            <type>BOOL</type>
+            <condition_statement>Apple TV is</condition_statement>
+            <description>NAME is STRING</description>
+            <true_text>Connected</true_text>
+            <false_text>Not Connected</false_text>
+        </conditional>
+        <conditional>
+            <id>6</id>
+            <name>CURRENT_APP</name>
+            <type>STRING</type>
+            <condition_statement>Current app (name or bundle id)</condition_statement>
+            <description>NAME current app LOGIC STRING</description>
+        </conditional>
+    </conditionals>
     <capabilities>
         <has_discrete_mute_control>False</has_discrete_mute_control>
         <has_toggle_mute_control>False</has_toggle_mute_control>
@@ -571,6 +665,12 @@
                 <type>STRING</type>
                 <readonly>true</readonly>
             </property>
+            <property>
+                <name>Display State</name>
+                <default />
+                <type>STRING</type>
+                <readonly>true</readonly>
+            </property>
 
             <!-- Everyday use -->
             <property>
@@ -753,6 +853,16 @@
                 <default>Do Nothing</default>
                 <readonly>false</readonly>
             </property>
+            <property>
+                <name>Max Hold Time</name>
+                <type>RANGED_INTEGER</type>
+                <minimum>1</minimum>
+                <maximum>60</maximum>
+                <default>10</default>
+                <readonly>false</readonly>
+                <tooltip>Seconds a held button stays down if its release never arrives. The driver then releases it and fires Hold Timed Out.</tooltip>
+            </property>
+
             <!-- Diagnostics -->
             <property>
                 <name>Debug Mode</name>

@@ -3190,7 +3190,10 @@ local Companion = {
   -- needs a real delay rather than a second tap.
   hold_timer = "AppleTV_hid_hold",
   hold_ms = 1000,
-  tv_system_status_logged = nil,
+  -- A Navigator long press or keypad press holds until its release arrives.
+  held_button = nil,
+  hold_release_timer = "AppleTV_hid_hold_release",
+  attention_state = nil,
   launch = {
     timer = "AppleTV_launch_confirm",
     confirm_timeout_ms = 5000,
@@ -3985,6 +3988,9 @@ function Companion.render_now_playing(now_playing)
   return table.concat(parts, " - ")
 end
 
+-- One payload shape for all three: state 1 asleep, 2 screensaver, 3 awake, 4 Home screen.
+local ATTENTION_MESSAGES = { SystemStatus = true, TVSystemStatus = true, FetchAttentionState = true }
+
 function Companion.update_from_message(message)
   if type(message) ~= "table" then
     return nil
@@ -3993,14 +3999,9 @@ function Companion.update_from_message(message)
   local changed = {}
   local content = type(message._c) == "table" and message._c or {}
 
-  -- Power/display state the launch path has to guess at. Payload shape is
-  -- undocumented, so log it until it can be parsed.
-  if message._i == "TVSystemStatus" and Log.is_debug() then
-    local described = BPlist.describe(content)
-    if described ~= Companion.tv_system_status_logged then
-      Companion.tv_system_status_logged = described
-      Log.debug("Companion TVSystemStatus: " .. described)
-    end
+  if ATTENTION_MESSAGES[message._i] and tonumber(content.state) then
+    Log.debug("Companion " .. message._i .. ": state=" .. tostring(content.state))
+    changed.attention = tonumber(content.state)
   end
 
   if message._i == "FetchLaunchableApplicationsEvent" and message._t == 3 then
@@ -4247,9 +4248,9 @@ function CompanionClient:close(options)
   options = options or {}
   if self.session then
     pcall(function()
-      self:send_opack("_interest", {
-        _deregEvents = OPACK.array({ "_iMC" }),
-      }, 1)
+      for _, event in ipairs({ "_iMC", "SystemStatus", "TVSystemStatus" }) do
+        self:send_opack("_interest", { _deregEvents = OPACK.array({ event }) }, 1)
+      end
     end)
   end
   if self.session and self.session_local_sid and self.session_remote_sid then
@@ -4592,9 +4593,13 @@ function CompanionClient:start_text_input()
 end
 
 function CompanionClient:subscribe_initial_events()
-  self:send_opack("_interest", {
-    _regEvents = OPACK.array({ "_iMC" }),
-  }, 1)
+  for _, event in ipairs({ "_iMC", "SystemStatus", "TVSystemStatus" }) do
+    self:send_opack("_interest", { _regEvents = OPACK.array({ event }) }, 1)
+  end
+  -- Newer tvOS may refuse this; the events above still report the next change.
+  self:send_opack("FetchAttentionState", {}, 2, nil, function(message)
+    Log.debug("FetchAttentionState refused: " .. tostring(message._em))
+  end)
   self:send_next_startup_step()
 end
 
@@ -5853,6 +5858,7 @@ function C4MiniApps.handle_proxy_command(binding_id, command, params)
   if command == "OFF" then
     C4Driver.cancel_menu_tap_on_select("room off")
     C4Driver.drop_deferred_launch("room off")
+    C4Driver.release_held_button("room off")
     local mapped_hid, mapped_action, handled_mapping = C4MiniApps.mapped_button_action(command, params._resolved_action)
     if handled_mapping and mapped_hid then
       if Companion.credentials or (Driver.state and Driver.state.companion_credentials) then
@@ -5895,7 +5901,7 @@ function C4MiniApps.handle_proxy_command(binding_id, command, params)
         C4Driver.ensure_companion_client()
       end
       C4Driver.ensure_airplay_monitor_for_room("remote command")
-      return Companion.button_action(mapped_hid, mapped_action)
+      return C4Driver.remote_button_action(mapped_hid, mapped_action)
     end
     return nil
   end
@@ -5906,7 +5912,7 @@ function C4MiniApps.handle_proxy_command(binding_id, command, params)
       C4Driver.ensure_companion_client()
     end
     C4Driver.ensure_airplay_monitor_for_room("remote command")
-    return Companion.button_action(hid, action)
+    return C4Driver.remote_button_action(hid, action)
   end
 
   Log.debug("unhandled proxy command " .. tostring(command))
@@ -7285,8 +7291,83 @@ function C4Driver.set_airplay_monitor_state(value)
   AirPlay.monitor_state = value
 end
 
+local DRIVER_VARIABLES = {
+  { "POWERED_ON", "BOOL" }, { "DISPLAY_STATE", "STRING" }, { "PLAY_STATE", "STRING" },
+  { "CURRENT_APP", "STRING" }, { "CURRENT_APP_ID", "STRING" }, { "TITLE", "STRING" },
+  { "ARTIST", "STRING" }, { "ALBUM", "STRING" }, { "SERIES", "STRING" }, { "CONNECTED", "BOOL" },
+}
+C4Driver.variables = {}
+
+function C4Driver.set_variable(name, value)
+  if type(value) == "boolean" then value = value and "1" or "0" end
+  value = tostring(value or "")
+  if C4Driver.variables[name] == value then return end
+  C4Driver.variables[name] = value
+  if C4Driver.variables_added and has_c4() and C4.SetVariable then
+    pcall(C4.SetVariable, C4, name, value)
+  end
+end
+
+-- AddVariable keeps an existing variable's old value across a driver reload.
+function C4Driver.add_variables()
+  if not (has_c4() and C4.AddVariable) then return end
+  for _, entry in ipairs(DRIVER_VARIABLES) do
+    local name, var_type = entry[1], entry[2]
+    local value = C4Driver.variables[name] or (var_type == "BOOL" and "0" or "")
+    pcall(C4.AddVariable, C4, name, value, var_type, true, false)
+    if C4.SetVariable then pcall(C4.SetVariable, C4, name, value) end
+  end
+  C4Driver.variables_added = true
+end
+
+local function fire_event(name)
+  if has_c4() and C4.FireEvent then
+    pcall(C4.FireEvent, C4, name)
+  end
+end
+
+local DISPLAY_STATES = { "Asleep", "Screensaver", "Awake", "Home Screen" }
+local DISPLAY_EVENTS = { [2] = "Screensaver Started", [4] = "Home Screen Shown" }
+
+-- The first report after a driver load is the starting point, not news.
+-- Kept across reconnects so a wake from deep sleep still fires Powered On.
+function C4Driver.set_attention_state(state)
+  local display = DISPLAY_STATES[state]
+  if not display or state == Companion.attention_state then return end
+  local previous = Companion.attention_state
+  Companion.attention_state = state
+  C4Driver.update_property("Display State", display)
+  C4Driver.set_variable("DISPLAY_STATE", display)
+  C4Driver.set_variable("POWERED_ON", state ~= 1)
+  if previous == nil then return end
+  if (previous == 1) ~= (state == 1) then
+    fire_event(state == 1 and "Powered Off" or "Powered On")
+  end
+  if DISPLAY_EVENTS[state] then fire_event(DISPLAY_EVENTS[state]) end
+end
+
+function C4Driver.note_companion_session(state)
+  local connected = state == "SESSION_ACTIVE"
+  if connected == (Companion.session_connected == true) then return end
+  Companion.session_connected = connected
+  C4Driver.set_variable("CONNECTED", connected)
+  if not connected then
+    Companion.held_button = nil
+    C4Driver.cancel_timer(Companion.hold_release_timer)
+  end
+  fire_event(connected and "Apple TV Connected" or "Apple TV Disconnected")
+end
+
 function C4Driver.publish_current_app()
+  local app = Companion.current_app or {}
   C4Driver.update_property("Current App", Companion.render_current_app(Companion.current_app))
+  C4Driver.set_variable("CURRENT_APP", app.name or "")
+  C4Driver.set_variable("CURRENT_APP_ID", app.identifier or "")
+  if app.identifier and app.identifier ~= Companion.announced_app then
+    local first = Companion.announced_app == nil
+    Companion.announced_app = app.identifier
+    if not first then fire_event("App Changed") end
+  end
 end
 
 local NOW_PLAYING_FIELDS = { "title", "artist", "album", "series", "item_id", "artwork_url",
@@ -7303,18 +7384,16 @@ local function send_to_player_proxy(command, params, ...)
   end
 end
 
-local function fire_event(name)
-  if has_c4() and C4.FireEvent then
-    pcall(C4.FireEvent, C4, name)
-  end
-end
-
 -- Navigators (tested on Halo and iOS) don't draw media info for a media_player
 -- device; it is sent anyway for UIs that might.
 function C4Driver.publish_now_playing()
   local now_playing = Companion.now_playing or {}
   C4Driver.update_property("Now Playing", Companion.render_now_playing(now_playing))
   if Companion.playback_state == 3 then now_playing = {} end
+  C4Driver.set_variable("TITLE", now_playing.title)
+  C4Driver.set_variable("ARTIST", now_playing.artist)
+  C4Driver.set_variable("ALBUM", now_playing.album)
+  C4Driver.set_variable("SERIES", now_playing.series)
   local title = now_playing.title or ""
   local info = { TITLE = title, ARTIST = "", ALBUM = "", GENRE = "", IMAGEURL = "" }
   if title ~= "" then
@@ -7340,6 +7419,7 @@ function C4Driver.set_playback_state(state)
   local stop_changed = (state == 3) ~= (Companion.playback_state == 3)
   Companion.playback_state = state
   C4Driver.update_property("Play State", PLAY_STATE_NAMES[state] or tostring(state))
+  C4Driver.set_variable("PLAY_STATE", PLAY_STATE_NAMES[state] or tostring(state))
   local proxy_state = PROXY_PLAY_STATES[state] or "STOP"
   if proxy_state ~= Companion.proxy_play_state then
     Companion.proxy_play_state = proxy_state
@@ -7389,6 +7469,9 @@ function C4Driver.handle_companion_message(message)
   end
   if changed.now_playing then
     C4Driver.publish_now_playing()
+  end
+  if changed.attention then
+    C4Driver.set_attention_state(changed.attention)
   end
 end
 
@@ -8273,6 +8356,7 @@ function C4Driver.build_companion_client(host, options)
     crypto = Crypto,
     on_state = function(state)
       C4Driver.set_connection_state(state)
+      C4Driver.note_companion_session(state)
     end,
     on_message = function(message)
       C4Driver.handle_companion_message(message)
@@ -8382,6 +8466,7 @@ function C4Driver.cancel_driver_timers()
   C4Driver.cancel_timer(Companion.launch.timer)
   C4Driver.cancel_timer(Companion.menu_tap_timer)
   C4Driver.cancel_timer(Companion.hold_timer)
+  C4Driver.cancel_timer(Companion.hold_release_timer)
   MDNS.cancel_all()
 end
 
@@ -8399,6 +8484,53 @@ function C4Driver.button_hold(name, duration_ms)
     return { down, Companion.button(name, 2) }
   end
   return { down }
+end
+
+local DOWN_ACTIONS = { down = true, press = true, start = true }
+local UP_ACTIONS = { up = true, release = true, stop = true }
+
+function C4Driver.max_hold_ms()
+  local seconds = tonumber(Properties and Properties["Max Hold Time"]) or 10
+  return math.max(1, math.min(60, seconds)) * 1000
+end
+
+function C4Driver.release_held_button(reason)
+  local held = Companion.held_button
+  if not held then return nil end
+  Companion.held_button = nil
+  C4Driver.cancel_timer(Companion.hold_release_timer)
+  Log.debug("HID release " .. held .. ": " .. reason)
+  return Companion.button(held, 2)
+end
+
+-- A lost release would leave tvOS holding the button (scrubbing, menus), so
+-- one held button at a time and a Max Hold Time safety release.
+function C4Driver.remote_button_action(hid, action, options)
+  local verb = string.lower(tostring(action or ""))
+  if DOWN_ACTIONS[verb] then
+    if Companion.held_button == hid then return nil end
+    C4Driver.release_held_button("another button pressed")
+    Companion.held_button = hid
+    if has_c4() and type(SetTimer) == "function" then
+      pcall(SetTimer, Companion.hold_release_timer, C4Driver.max_hold_ms(), function()
+        if C4Driver.release_held_button("no release within Max Hold Time") then
+          fire_event("Hold Timed Out")
+        end
+      end)
+    end
+    return { Companion.button(hid, 1, options) }
+  end
+  if UP_ACTIONS[verb] then
+    if Companion.held_button ~= hid then
+      Log.debug("HID release " .. hid .. " ignored: not held")
+      return nil
+    end
+    return { C4Driver.release_held_button("released") }
+  end
+  if verb == "hold" or verb == "longpress" or verb == "long_press" then
+    return C4Driver.button_hold(hid)
+  end
+  return Companion.button_action(hid, action, options)
 end
 
 function C4Driver.send_remote_button(hid, action, hold)
@@ -8516,6 +8648,7 @@ function C4Driver.late_init()
     C4MiniApps.hide_proxy_in_all_rooms(C4MiniApps.SWITCHER_PROXY)
   end
   C4MiniApps.register_rooms()
+  C4Driver.add_variables()
   Log.debug("driver late init")
 end
 
@@ -8605,6 +8738,35 @@ function GetCommandParamList(commandName, paramName)
     end
     return Companion.app_selector_items(rows)
   end
+end
+
+local CONDITIONS = {
+  IS_PLAYING = { "Playing", function() return Companion.proxy_play_state == "PLAY" end },
+  IS_PAUSED = { "Paused", function() return Companion.proxy_play_state == "PAUSE" end },
+  IS_ASLEEP = { "Asleep", function() return Companion.attention_state == 1 end },
+  IS_SCREENSAVER = { "On", function() return Companion.attention_state == 2 end },
+  IS_CONNECTED = { "Connected", function() return Companion.session_connected == true end },
+}
+
+-- BOOL conditionals pass VALUE as the chosen true_text or false_text.
+function TestCondition(name, params)
+  params = params or {}
+  local value = tostring(params.VALUE or "")
+  local result
+  local condition = CONDITIONS[name]
+  if condition then
+    local want = value == "" or value == condition[1] or string.lower(value) == "true"
+    result = condition[2]() == want
+  elseif name == "CURRENT_APP" then
+    local app = Companion.current_app or {}
+    value = string.lower(value:match("^%s*(.-)%s*$"))
+    result = value ~= "" and (value == string.lower(app.identifier or "") or value == string.lower(app.name or ""))
+  else
+    Log.debug("unknown conditional " .. tostring(name))
+    return false
+  end
+  if params.LOGIC == "NOT_EQUAL" then return not result end
+  return result
 end
 
 
