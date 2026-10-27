@@ -1,33 +1,17 @@
 # Hardware Validation Checklist
 
-Run these in Composer Pro after loading `control4_apple_tv.c4z`. The goal of
+Run these in Composer Pro after loading `control4_apple_tv.c4z` or the voice build
+`appleTV.c4z`. The goal of
 the first pass is not broad Apple TV compatibility; it is to find the first real
 runtime mismatch with enough detail to fix it.
 
 ## 1. Load And Inspect
 
 - Confirm the driver loads without Lua syntax/runtime errors.
-- Confirm the read-only `Driver Version` property is populated.
 - Confirm `Connection State` is either `Disconnected` or `Credentials Loaded`.
 - Turn `Debug Mode` on before running diagnostic actions when detailed logs are needed.
 
-## 2. Optional Native Voice Prerequisite
-
-Complete this section before configuring this driver if the room will use Halo
-push-to-talk.
-
-- Configure Control4's native AppleBridge / Apple TV drivers normally.
-- Add the native Apple TV source to the room's **Watch** menu.
-- On the native Apple TV driver, disable menu-tap behaviors:
-  - `Send Menu Tap on ON = False`
-  - `Send Menu Tap/Hold on OFF = False`
-- Manually select the native Apple TV source in the room.
-- Confirm Halo push-to-talk works before proceeding.
-
-This custom driver does not implement the Apple TV voice audio path. It launches
-Mini Apps and can hand room focus to the native Apple TV driver after launch.
-
-## 3. Native Pairing
+## 2. Native Pairing
 
 Set `Apple TV Address`, then run the `Pair Apple TV` action. When the Apple TV
 shows a PIN, enter it in the `Pairing PIN` property.
@@ -36,7 +20,7 @@ Expected result:
 
 - `Connection State`: `PAIR_SETUP_COMPLETE`
 
-## 4. AirPlay Pairing
+## 3. AirPlay Pairing
 
 `Pair Apple TV` automatically verifies the resulting credentials with AirPlay after
 Companion pairing completes. Confirm the connection state reaches
@@ -44,12 +28,7 @@ Companion pairing completes. Confirm the connection state reaches
 
 AirPlay pairing powers the metadata monitor for Current App and Now Playing.
 
-## 5. Crypto Prewarm
-
-Run `Prewarm Crypto` after pairing. Wait for `Crypto Prewarm Status` to show
-`Complete`.
-
-## 6. Pair-Verify And Session
+## 4. Pair-Verify And Session
 
 Run `Connect Apple TV`.
 
@@ -65,7 +44,19 @@ Any failure here is now after the local source-backed frame, OPACK, and crypto
 shape tests. Capture the driver logs so the failing frame or primitive can be
 isolated.
 
-## 7. App Launch
+With `Debug Mode` on, the session start logs `Companion FetchAttentionState: state=N`,
+or `FetchAttentionState refused` on tvOS versions that don't answer it.
+
+## 5. Power, Display And Play State
+
+- Sleep the Apple TV: `Display State` reads `Asleep`, `Powered Off` fires.
+- Wake it: `Awake`, `Powered On` fires.
+- Go to the Home screen: `Home Screen`, `Home Screen Shown` fires.
+- Let the screensaver start: `Screensaver`, `Screensaver Started` fires.
+- Play something: `PLAY_STATE`, `TITLE` and `CURRENT_APP` fill in.
+- Long-press Right during playback: it scrubs until released.
+
+## 6. App Launch
 
 Run the `Launch App` command with a known bundle id, for example:
 
@@ -77,7 +68,7 @@ Then bind one Universal Minidriver to one of the `RF_MINI_APP` inputs and select
 it from Navigator. The driver should route the selected minidriver service id to
 Companion `_launchApp`.
 
-## 8. Mini Apps
+## 7. Mini Apps
 
 - Run `Refresh App List`.
 - Bind Universal Minidrivers to the MiniApp inputs on the App Switcher proxy.
@@ -87,7 +78,20 @@ Companion `_launchApp`.
 If an app does not launch, run `Print App List` and compare the MiniApp name with
 the Apple TV app list. Exact bundle IDs are the most reliable targets.
 
-## 9. Push-To-Talk Handoff
+## 8. Halo Push-To-Talk (Voice Build)
+
+- Load `appleTV.c4z` in Composer. Composer asks for a Director restart, which adds the
+  App Switcher proxy and connections to the existing native devices.
+- Turn off auto-update for `appleTV.c4z` in Manage Drivers.
+- Pair the device as above, then choose the Apple TV in `Apple TV Selector`.
+- Confirm `Voice Status` reads `Active`.
+- Select the device in the room and press PTT on a Halo.
+
+`/var/log/debug/voice_apple.log` on the controller should show
+`[c4vc] Check if service can accept data stream` followed by
+`[c4vc] Got finish packet: success`.
+
+## 9. Push-To-Talk Handoff (Standard Build)
 
 Use this only after the native Apple TV driver already works with Halo voice.
 
