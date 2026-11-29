@@ -8240,7 +8240,18 @@ end
 
 function C4Driver.launch_selected_app()
   local selection = Properties and (Properties["Launch App"] or Properties["Selected App"]) or ""
+  if selection == "" then selection = C4Driver.last_selected_app or "" end
   return C4Driver.launch_app_selection(selection)
+end
+
+-- Picking a row launches it, then clears the pick so the same app can be
+-- picked again. Late init replays every property, so only later picks count.
+function C4Driver.on_launch_app_picked(value)
+  if not C4Driver.properties_replayed or not value or value == "" then return end
+  C4Driver.last_selected_app = value
+  C4Driver.update_property("Launch App", "")
+  local ok, err = pcall(C4Driver.launch_app_selection, value)
+  if not ok then Log.debug("Launch App pick not launched: " .. tostring(err)) end
 end
 
 function C4Driver.import_credentials(detail_string)
@@ -8793,6 +8804,10 @@ OPC.Debug_Mode = function(value)
   DEBUGPRINT = (value == "On")
 end
 
+OPC.Launch_App = function(value)
+  C4Driver.on_launch_app_picked(value)
+end
+
 OPC.Apple_TV_Selector = function(value)
   Voice.activate(value)
 end
@@ -8841,6 +8856,7 @@ function OnDriverLateInit(dit)
   for property, _ in pairs(Properties or {}) do
     OnPropertyChanged(property)
   end
+  C4Driver.properties_replayed = true
 end
 
 function OnDriverDestroyed(dit)
