@@ -4875,6 +4875,46 @@ function tests.app_list_populates_launch_app_dynamic_list_and_launches_selection
   Properties = old_properties
 end
 
+function tests.picking_a_launch_app_row_launches_it_after_late_init()
+  local old_properties = Properties
+  local C4Driver, Companion = Driver.C4Driver, Driver.Companion
+  local saved_replayed, saved_last = C4Driver.properties_replayed, C4Driver.last_selected_app
+  local ok, err = pcall(function()
+    Properties = {}
+    Companion.app_list = { ["com.netflix.Netflix"] = "Netflix", ["com.google.ios.youtube"] = "YouTube" }
+    local _, rows = Companion.parse_app_list(Companion.app_list)
+    Companion.app_list_rows = rows
+    local function launched()
+      local last = Companion.sent_messages[#Companion.sent_messages]
+      return last and last._i == "_launchApp" and last._c._bundleID or nil
+    end
+
+    C4Driver.properties_replayed = nil
+    Companion.sent_messages = {}
+    Properties["Launch App"] = "Netflix | com.netflix.Netflix"
+    OnPropertyChanged("Launch App")
+    assert_eq(launched(), nil, "the late-init replay of a saved pick doesn't launch")
+
+    C4Driver.properties_replayed = true
+    OnPropertyChanged("Launch App")
+    assert_eq(launched(), "com.netflix.Netflix", "a pick launches")
+    assert_eq(Properties["Launch App"], "", "the pick is cleared")
+
+    Properties["Launch App"] = "YouTube | com.google.ios.youtube"
+    OnPropertyChanged("Launch App")
+    assert_eq(launched(), "com.google.ios.youtube", "the next pick launches")
+
+    Companion.sent_messages = {}
+    OnPropertyChanged("Launch App")
+    assert_eq(#Companion.sent_messages, 0, "the cleared value launches nothing")
+    ExecuteCommand("LUA_ACTION", { ACTION = "LAUNCH_SELECTED_APP" })
+    assert_eq(launched(), "com.google.ios.youtube", "the action relaunches the last pick")
+  end)
+  C4Driver.properties_replayed, C4Driver.last_selected_app = saved_replayed, saved_last
+  Properties = old_properties
+  if not ok then error(err, 0) end
+end
+
 function tests.print_app_list_outputs_row_identifier()
   local old_print = print
   local lines = {}
