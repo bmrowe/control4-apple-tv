@@ -1,109 +1,342 @@
-{\rtf1\ansi\deff0{\fonttbl{\f0 Arial;}{\f1 Courier New;}}{\colortbl;\red0\green0\blue0;\red31\green78\blue121;}
-\viewkind4\uc1\pard\f0\fs32\b\cf2 Control4 Apple TV Driver\cf0\b0\fs22\par
-\par
-\b Overview\b0\par
-This driver lets Control4 pair with Apple TV, send remote-control commands, launch installed apps, display current app and now-playing status, and expose Universal Mini Apps. No separate service is required.\par
-\par
-Halo push-to-talk is handled by Control4's native Apple TV voice path. This driver does not process Halo microphone audio. For voice, configure the native AppleBridge / Apple TV driver first, then let this driver hand room focus to the native Apple TV driver after MiniApp launch.\par
-\par
-\b Requirements\b0\par
-\pard{\pntext\f0 -\tab}{\*\pn\pnlvlblt\pnf0\pnindent360}\fi-360\li720 Apple TV and Control4 controller must be on the same network and able to reach TCP port 49153 on the Apple TV.\par
-{\pntext\f0 -\tab}Apple TV must allow local network/remote connections. If Apple TV prompts for remote control pairing, leave the PIN visible while entering it in Composer.\par
-{\pntext\f0 -\tab}For Halo push-to-talk, the native Control4 AppleBridge / Apple TV driver must be configured and working in the same room.\par
-\pard\par
-\b Push-To-Talk Prerequisite\b0\par
-\pard{\pntext\f0 1.\tab}{\*\pn\pnlvlbody\pndec\pnstart1\pnindent360}\fi-360\li720 Configure the native Control4 AppleBridge and Apple TV drivers normally.\par
-{\pntext\f0 2.\tab}Add the native Apple TV source to the room's Watch menu.\par
-{\pntext\f0 3.\tab}On the native Apple TV driver, disable menu-tap behaviors: Send Menu Tap on ON = False, and Send Menu Tap/Hold on OFF = False.\par
-{\pntext\f0 4.\tab}Manually select the native Apple TV source and confirm Halo push-to-talk works.\par
-{\pntext\f0 5.\tab}After native voice works, continue with this driver's setup.\par
-\pard\par
-\b Installation\b0\par
-\pard{\pntext\f0 1.\tab}{\*\pn\pnlvlbody\pndec\pnstart1\pnindent360}\fi-360\li720 Install the .c4z driver in Composer Pro.\par
-{\pntext\f0 2.\tab}Add the Apple TV driver to the project.\par
-{\pntext\f0 3.\tab}Enter the Apple TV IP address in the Apple TV Address property.\par
-{\pntext\f0 4.\tab}Bind the HDMI output connection to the appropriate switch, AVR, TV, or room video path.\par
-{\pntext\f0 5.\tab}Optional: bind Universal Mini Apps to the MiniApp inputs on the App Switcher proxy.\par
-\pard\par
-\b First Pairing\b0\par
-\pard{\pntext\f0 1.\tab}{\*\pn\pnlvlbody\pndec\pnstart1\pnindent360}\fi-360\li720 Set Debug Mode to On while commissioning.\par
-{\pntext\f0 2.\tab}Run Pair Apple TV first. This pairs Companion remote control, app list, and app launch support. The Apple TV should display a PIN.\par
-{\pntext\f0 3.\tab}Enter the PIN in the Pairing PIN property. The driver will continue pairing and save Companion credentials when complete.\par
-{\pntext\f0 4.\tab}Run Pair AirPlay next. This pairs the metadata monitor used for Current App and Now Playing. Enter the Apple TV PIN in Pairing PIN when Connection State says Enter AirPlay PIN.\par
-{\pntext\f0 5.\tab}Run Prewarm Crypto. Wait for Crypto Prewarm Status to show Complete before continuing.\par
-{\pntext\f0 6.\tab}Run Connect Apple TV. The expected state is SESSION_ACTIVE.\par
-{\pntext\f0 7.\tab}Run Refresh App List.\par
-{\pntext\f0 8.\tab}Test directional control, Select, Back/Menu, app launching, and Current App/Now Playing updates.\par
-\pard\par
-\b Push-To-Talk Handoff\b0\par
-\pard{\pntext\f0 1.\tab}{\*\pn\pnlvlbody\pndec\pnstart1\pnindent360}\fi-360\li720 Run Refresh Native Apple TV Drivers.\par
-{\pntext\f0 2.\tab}Set After Mini App Launch to Select Native Apple TV Driver.\par
-{\pntext\f0 3.\tab}Set Native Apple TV Driver to the native appleTV.c4z driver for the same room/Apple TV.\par
-{\pntext\f0 4.\tab}Keep the native Apple TV source in the room's Watch menu.\par
-{\pntext\f0 5.\tab}Select a MiniApp. The driver launches the app, then selects the native Apple TV source so Halo voice uses the native voice path.\par
-\pard\par
-\b Normal Use\b0\par
-\pard{\pntext\f0 -\tab}{\*\pn\pnlvlblt\pnf0\pnindent360}\fi-360\li720 Commands automatically connect if the driver is disconnected. The first command after a driver reload may take about a second while Pair-Verify and startup complete; later commands should be immediate while the session remains active.\par
-{\pntext\f0 -\tab}Prewarm Crypto is optional after pairing, but recommended before handoff. It prepares cached crypto data so future reconnects are faster.\par
-{\pntext\f0 -\tab}If the Apple TV closes the connection, the next command will reconnect and resume normal operation.\par
-\pard\par
-\b Properties\b0\par
-\pard{\pntext\f0 -\tab}{\*\pn\pnlvlblt\pnf0\pnindent360}\fi-360\li720 Apple TV Address: IP address or hostname for the Apple TV.\par
-{\pntext\f0 -\tab}Connection State: current driver state. SESSION_ACTIVE means the encrypted Companion session is ready.\par
-{\pntext\f0 -\tab}Current App: app currently reported by Apple TV, when available.\par
-{\pntext\f0 -\tab}Now Playing: currently reported media title/status, when available.\par
-{\pntext\f0 -\tab}Launch App: dynamic list populated by Refresh App List. Use the Launch App action to launch the selected row.\par
-{\pntext\f0 -\tab}Pairing PIN: enter the Apple TV PIN here after running Pair Apple TV. The driver clears this field after pairing completes.\par
-{\pntext\f0 -\tab}Crypto Prewarm Status: progress/result for the Prewarm Crypto action.\par
-{\pntext\f0 -\tab}After Mini App Launch: choose Return To This Driver or Select Native Apple TV Driver.\par
-{\pntext\f0 -\tab}Native Apple TV Driver: native appleTV.c4z driver to select after MiniApp launch when using Halo push-to-talk handoff.\par
-{\pntext\f0 -\tab}Debug Mode: when On, driver diagnostic messages are printed to the Lua output tab.\par
-\pard\par
-\b Button Mapping\b0\par
-The MENU, GUIDE, INFO, and CANCEL Button properties let installers map remote buttons to Apple TV actions. Available actions are Home, Menu, Back, Guide, Select, Play/Pause, and Do Nothing.\par
-\par
-On Power Off lets installers optionally send Home, Back, or Menu when Control4 powers off the Apple TV source. The Red, Green, Yellow, and Blue Button properties can map color-button presses to Menu, Play/Pause, TV/Home, Up, Down, Left, Right, Select, or Do Nothing.\par
-\par
-Back and Menu both use the Apple TV menu/back HID command.\par
-\par
-\b Actions\b0\par
-\pard{\pntext\f0 -\tab}{\*\pn\pnlvlblt\pnf0\pnindent360}\fi-360\li720 Refresh App List: requests launchable apps from the Apple TV and updates the Launch App list.\par
-{\pntext\f0 -\tab}Print App List: prints the full app list to the Lua output tab.\par
-{\pntext\f0 -\tab}Launch App: launches the app selected in the Launch App property.\par
-{\pntext\f0 -\tab}Refresh Native Apple TV Drivers: populates the Native Apple TV Driver dropdown with native appleTV.c4z drivers.\par
-{\pntext\f0 -\tab}Connect Apple TV: opens the TCP connection, performs Pair-Verify, starts the Companion session, and subscribes to status events.\par
-{\pntext\f0 -\tab}Disconnect Apple TV: sends cleanup commands and closes the connection.\par
-{\pntext\f0 -\tab}Prewarm Crypto: prepares cached crypto data after pairing. The action ignores repeated clicks while a prewarm is already running.\par
-{\pntext\f0 -\tab}Pair Apple TV: pairs Companion remote control, app list, and app launching. Run this before Pair AirPlay.\par
-{\pntext\f0 -\tab}Pair AirPlay: pairs the metadata monitor path for Current App and Now Playing. Enter the PIN shown by Apple TV into Pairing PIN when Connection State says Enter AirPlay PIN.\par
-{\pntext\f0 -\tab}Reset Pairing: clears saved credentials so the Apple TV can be paired again.\par
-\pard\par
-\b Mini Apps\b0\par
-The driver exposes an App Switcher proxy with MiniApp input bindings. To wire a MiniApp, bind the MiniApp driver's AV output to one of this driver's MiniApp inputs. When Control4 selects that MiniApp input, the driver resolves the MiniApp name against the Apple TV app list and known aliases, then sends an Apple TV launch request.\par
-\par
-Recommended MiniApp workflow:\par
-\pard{\pntext\f0 1.\tab}{\*\pn\pnlvlbody\pndec\pnstart1\pnindent360}\fi-360\li720 Connect Apple TV.\par
-{\pntext\f0 2.\tab}Run Refresh App List.\par
-{\pntext\f0 3.\tab}Bind MiniApps to the desired MiniApp inputs.\par
-{\pntext\f0 4.\tab}Set After Mini App Launch. Use Return To This Driver for normal remote control, or Select Native Apple TV Driver when using Halo push-to-talk handoff.\par
-{\pntext\f0 5.\tab}Select the MiniApp from Watch or Programming and confirm the app launches.\par
-\pard\par
-If an app does not launch, run Refresh App List again and check the Lua logs. The driver fuzzy-matches names and aliases, but exact bundle IDs from the Apple TV app list are the most reliable launch targets.\par
-\par
-\b Troubleshooting\b0\par
-\pard{\pntext\f0 -\tab}{\*\pn\pnlvlblt\pnf0\pnindent360}\fi-360\li720 No Lua output: set Debug Mode to On and rerun the action.\par
-{\pntext\f0 -\tab}Pairing stalls at PIN: confirm the displayed Apple TV PIN is still active and entered exactly.\par
-{\pntext\f0 -\tab}Connect fails after pairing: use Reset Pairing, remove the old remote entry on Apple TV if needed, then pair again.\par
-{\pntext\f0 -\tab}Prewarm Crypto says skipped: pair Apple TV first, or wait for the current prewarm to finish.\par
-{\pntext\f0 -\tab}First command after reload is delayed: this is normally Pair-Verify/session startup. Subsequent commands should be fast once SESSION_ACTIVE appears.\par
-{\pntext\f0 -\tab}MiniApp does not launch: run Refresh App List, verify the app is installed on the Apple TV, and check whether the MiniApp name matches a listed app or known alias.\par
-{\pntext\f0 -\tab}Halo says to switch to a voice-capable room: confirm the native Apple TV source is in the room Watch menu and that push-to-talk works when the native Apple TV source is selected manually.\par
-\pard\par
-\b Expected Handoff Logs\b0\par
-\pard{\pntext\f0 -\tab}{\*\pn\pnlvlblt\pnf0\pnindent360}\fi-360\li720 native Apple TV driver proxy resolved: driver=<native-driver-id> proxy=<native-proxy-id>\par
-{\pntext\f0 -\tab}mini app native handoff selecting device <native-driver-id> in room <room-id> nativeProxy=<native-proxy-id>\par
-{\pntext\f0 -\tab}mini app native handoff verified: room=<room-id> selected=<native-driver-id>\par
-\pard\par
-\b Notes\b0\par
-Leave Debug Mode off for normal use. Turn it on only while pairing, troubleshooting, or validating after an Apple TV software update.\par
+{\rtf1\ansi\ansicpg1252\cocoartf2908
+\cocoatextscaling0\cocoaplatform0{\fonttbl\f0\fswiss\fcharset0 Arial-BoldMT;\f1\fswiss\fcharset0 ArialMT;\f2\fmodern\fcharset0 CourierNewPSMT;
+\f3\fmodern\fcharset0 CourierNewPS-BoldMT;\f4\fswiss\fcharset0 Arial-ItalicMT;}
+{\colortbl;\red255\green255\blue255;\red31\green78\blue121;}
+{\*\expandedcolortbl;;\csgenericrgb\c12157\c30588\c47451;}
+\vieww11520\viewh8400\viewkind0
+\deftab720
+\pard\pardeftab720\partightenfactor0
+
+\f0\b\fs32 \cf2 Control4 Apple TV Driver
+\f1\b0\fs22 \cf0 \
+\
+
+\f0\b Overview
+\f1\b0 \
+Self-contained Control4 driver for Apple TV (tvOS) that communicates directly over Apple's Companion and AirPlay 2 / MediaRemote (MRP) protocols. No external bridge, server, or cloud service is required.\
+\pard\pardeftab720\li720\fi-360\partightenfactor0
+\cf0 Remote control with real press-and-hold (scrubbing and context menus) plus discrete Sleep, Wake, Control Center, and App Switcher commands.\
+Direct app launching by name, bundle ID, or deep-link URL, plus 25 Universal Mini App inputs.\
+Power, display/attention state, screensaver, Home screen, playback state, current app, and Now Playing exposed as properties, variables, events, and conditionals.\
+Optional Halo push-to-talk Siri voice integration.\
+\pard\pardeftab720\partightenfactor0
+\cf0 \
+
+\f0\b Two Builds
+\f1\b0 \
+Both packages are built from the same Lua runtime and differ only in 
+\f2 driver.xml
+\f1 :\
+\pard\pardeftab720\li720\fi-360\partightenfactor0
+
+\f3\b \cf0 appleTV.c4z
+\f0  (Voice Build):
+\f1\b0  Replaces Control4's native 
+\f2 appleTV.c4z
+\f1  in place so Halo push-to-talk Siri works directly on this driver while preserving existing device IDs, rooms, bindings, and programming. Prompts for a Director restart when first installed over the native driver.\
+
+\f3\b control4_apple_tv.c4z
+\f0  (Standard Build):
+\f1\b0  Installs alongside Control4's native Apple TV driver. Can optionally hand room focus to the native driver after a Mini App launch so Halo voice uses the native driver.\
+\pard\pardeftab720\partightenfactor0
+\cf0 \
+
+\f0\b Setup
+\f1\b0 \
+\pard\pardeftab720\li720\fi-360\partightenfactor0
+\cf0 Add the driver (or update native 
+\f2 appleTV.c4z
+\f1  devices to the voice build and restart Director when prompted) and enter the Apple TV's static IP in 
+\f0\b Apple TV Address
+\f1\b0 .\
+In the 
+\f0\b Actions
+\f1\b0  tab, run 
+\f0\b Pair Apple TV
+\f1\b0 . When the 4-digit code appears on the TV screen, enter it into 
+\f0\b Pairing PIN
+\f1\b0  and click 
+\f0\b Set
+\f1\b0 . Companion and shared AirPlay credentials pair automatically (
+\f0\b Connection State
+\f1\b0  reaches 
+\f2 Shared AirPlay Credentials Accepted
+\f1 ).\
+Run 
+\f0\b Connect Apple TV
+\f1\b0  (confirm 
+\f0\b Connection State
+\f1\b0  reaches 
+\f2 SESSION_ACTIVE
+\f1 ), then run 
+\f0\b Refresh App List
+\f1\b0 .\
+\pard\pardeftab720\partightenfactor0
+\cf0 \
+
+\f0\b Additional Setup for the Voice Build (
+\f3 appleTV.c4z
+\f0 )
+\f1\b0 \
+\pard\pardeftab720\li720\fi-360\partightenfactor0
+\cf0 Keep 
+\f0\b Apple Bridge
+\f1\b0  (
+\f2 AppleBridge.c4z
+\f1 ) in the project with its HomeKit setup active, as for the native driver.\
+Select the Apple TV in 
+\f0\b Apple TV Selector
+\f1\b0  and confirm 
+\f0\b Voice Status
+\f1\b0  reads 
+\f2 Active
+\f1 .\
+In Composer's 
+\f0\b Driver -> Manage Drivers
+\f1\b0 , turn off 
+\f0\b Auto Update
+\f1\b0  for 
+\f2 appleTV.c4z
+\f1  so a Control4 update cannot overwrite it. (To revert later, update the devices back to Control4's native 
+\f2 appleTV.c4z
+\f1 .)\
+\pard\pardeftab720\partightenfactor0
+\cf0 \
+
+\f0\b Optional Voice Handoff for the Standard Build (
+\f3 control4_apple_tv.c4z
+\f0 )
+\f1\b0 \
+If keeping the native driver alongside 
+\f2 control4_apple_tv.c4z
+\f1 : run 
+\f0\b Refresh Native Apple TV Drivers
+\f1\b0 , set 
+\f0\b After Mini App Launch
+\f1\b0  to 
+\f2 Select Native Apple TV Driver
+\f1 , choose the room's native device in 
+\f0\b Native Apple TV Driver
+\f1\b0 , and keep the native Apple TV source in the room's Watch menu.\
+\
+
+\f0\b Mini Apps
+\f1\b0 \
+Bind Control4 Universal Minidrivers (
+\f2 uapp_*.c4z
+\f1 ) to 
+\f0\b MiniApp 1
+\f1\b0  through 
+\f0\b MiniApp 25
+\f1\b0  on the 
+\f0\b Apple TV App Switcher
+\f1\b0  proxy. A single shared set of Universal Minidrivers in a central Drivers room can be bound across multiple Apple TVs; the switcher proxy auto-binds internally to the main Apple TV proxy and hides itself from room menus. Selecting a Mini App launches the matching tvOS app (resolved by bundle ID, app name, and built-in aliases for YouTube TV, YouTube, Netflix, Disney+, Max/HBO Max, Prime Video, Apple TV+, Hulu, Peacock, DIRECTV, and others) and returns room focus to the Apple TV proxy.\
+\
+
+\f0\b Remote & Press-and-Hold
+\f1\b0 \
+Navigator long presses and keypad press/release events hold the button down on tvOS until released so timeline scrubbing and context menus work natively. If a release event never arrives, the driver automatically releases the button after 
+\f0\b Max Hold Time
+\f1\b0  and fires the 
+\f0\b Hold Timed Out
+\f1\b0  event. 
+\f0\b MENU
+\f1\b0 , 
+\f0\b GUIDE
+\f1\b0 , 
+\f0\b INFO
+\f1\b0 , 
+\f0\b CANCEL
+\f1\b0 , and the colour buttons can be remapped in Properties.\
+\
+
+\f0\b Properties
+\f1\b0 \
+\pard\pardeftab720\li720\fi-360\partightenfactor0
+
+\f0\b \cf0 Apple TV Address:
+\f1\b0  IP address or hostname of the Apple TV (same subnet as Director recommended for unicast mDNS port discovery).\
+
+\f0\b Pairing PIN:
+\f1\b0  Enter the 4-digit on-screen Apple TV code here after running 
+\f0\b Pair Apple TV
+\f1\b0 ; cleared automatically after pairing.\
+
+\f0\b Connection State / Current App / Now Playing / Play State / Display State:
+\f1\b0  Read-only live session, foreground app, media metadata, playback, and attention/power status.\
+
+\f0\b Apple TV Selector / Voice Status
+\f1\b0  
+\f4\i (Voice Build only)
+\f1\i0 : Maps this device to its HomeKit remote in Apple Bridge for Halo push-to-talk Siri.\
+
+\f0\b Launch App:
+\f1\b0  Dynamic list populated by 
+\f0\b Refresh App List
+\f1\b0 ; picking an app launches it, and the 
+\f0\b Launch App
+\f1\b0  action relaunches the last pick.\
+
+\f0\b Send Menu Tap on ON:
+\f1\b0  Optionally send a Menu tap when the room selects this device (skipped automatically during Mini App launches; default 
+\f2 False
+\f1 ).\
+
+\f0\b On Power Off:
+\f1\b0  Button to send when the room deselects this device (
+\f2 Do Nothing
+\f1 , 
+\f2 Home
+\f1 , 
+\f2 Back
+\f1 , or 
+\f2 Menu
+\f1 ; default 
+\f2 Do Nothing
+\f1 ).\
+
+\f0\b After Mini App Launch / Native Apple TV Driver
+\f1\b0  
+\f4\i (Standard Build only)
+\f1\i0 : Return focus to this driver or hand off to a native 
+\f2 appleTV.c4z
+\f1  device.\
+
+\f0\b MENU / GUIDE / INFO / CANCEL / Red / Green / Yellow / Blue Button:
+\f1\b0  Configurable remote button mappings.\
+
+\f0\b Max Hold Time:
+\f1\b0  Safety auto-release timeout (1-60 seconds, default 10) for held buttons.\
+
+\f0\b Debug Mode:
+\f1\b0  Enable verbose Lua diagnostic logging while commissioning; leave 
+\f2 Off
+\f1  during normal operation.\
+\pard\pardeftab720\partightenfactor0
+\cf0 \
+
+\f0\b Actions
+\f1\b0 \
+\pard\pardeftab720\li720\fi-360\partightenfactor0
+
+\f0\b \cf0 Pair Apple TV:
+\f1\b0  Starts Companion pairing and automatically shares resulting HAP credentials with AirPlay.\
+
+\f0\b Retry AirPlay Credential Sharing:
+\f1\b0  Re-verifies Companion HAP credentials against AirPlay if AirPlay was unreachable during initial pairing.\
+
+\f0\b Connect Apple TV / Disconnect Apple TV:
+\f1\b0  Opens or cleanly closes the Companion session and AirPlay metadata monitor.\
+
+\f0\b Refresh App List / Print App List / Launch App:
+\f1\b0  Fetches installed tvOS apps, logs bundle IDs to the Lua tab, or relaunches the last picked app.\
+
+\f0\b Refresh Native Apple TV Drivers
+\f1\b0  
+\f4\i (Standard Build only)
+\f1\i0 : Populates the 
+\f0\b Native Apple TV Driver
+\f1\b0  list.\
+
+\f0\b Start AirPlay Monitor / Stop AirPlay Monitor:
+\f1\b0  Manually starts or stops the AirPlay 2 / MRP metadata tunnel (managed automatically on room power/activity).\
+
+\f0\b Reset Pairing:
+\f1\b0  Clears stored Companion and AirPlay credentials and app cache.\
+\pard\pardeftab720\partightenfactor0
+\cf0 \
+
+\f0\b Programming
+\f1\b0 \
+\pard\pardeftab720\li720\fi-360\partightenfactor0
+
+\f0\b \cf0 Events:
+\f1\b0  Playback Started, Playback Paused, Playback Stopped, Now Playing Changed, Powered On, Powered Off, Screensaver Started, Home Screen Shown, App Changed, Apple TV Connected, Apple TV Disconnected, Hold Timed Out.\
+
+\f0\b Conditionals:
+\f1\b0  Playback is Playing / Paused, Apple TV is Asleep / Connected, Screensaver is On, Current app (name or bundle ID).\
+
+\f0\b Variables:
+\f1\b0  
+\f2 POWERED_ON
+\f1 , 
+\f2 DISPLAY_STATE
+\f1 , 
+\f2 PLAY_STATE
+\f1 , 
+\f2 CURRENT_APP
+\f1 , 
+\f2 CURRENT_APP_ID
+\f1 , 
+\f2 TITLE
+\f1 , 
+\f2 ARTIST
+\f1 , 
+\f2 ALBUM
+\f1 , 
+\f2 SERIES
+\f1 , 
+\f2 CONNECTED
+\f1 .\
+
+\f0\b Commands:
+\f1\b0  Launch App, Launch App By ID, Home, Menu, Guide, Select, Play/Pause, Channel Up/Down, Volume Up/Down, Page Up/Down, Control Center, App Switcher, Sleep, Wake.\
+\pard\pardeftab720\partightenfactor0
+\cf0 \
+\pard\pardeftab720\partightenfactor0
+
+\f4\i \cf0 Note:
+\f1\i0  Now Playing metadata requires AirPlay pairing (handled automatically by 
+\f0\b Pair Apple TV
+\f1\b0 ). Control4 Navigators do not draw media cards for 
+\f2 media_player
+\f1  proxies, so use the driver's properties, variables, and events.\
+\
+\pard\pardeftab720\partightenfactor0
+
+\f0\b \cf0 Troubleshooting
+\f1\b0 \
+\pard\pardeftab720\li720\fi-360\partightenfactor0
+
+\f0\b \cf0 Pairing or connection fails:
+\f1\b0  Turn 
+\f0\b Debug Mode
+\f1\b0  to 
+\f2 On
+\f1 , verify the Apple TV IP is reachable and not dropping cross-subnet mDNS (
+\f2 5353/udp
+\f1 ), or run 
+\f0\b Reset Pairing
+\f1\b0  and pair again.\
+
+\f0\b Current App / Now Playing stays blank:
+\f1\b0  Run 
+\f0\b Retry AirPlay Credential Sharing
+\f1\b0  and confirm 
+\f0\b Connection State
+\f1\b0  reports 
+\f2 Shared AirPlay Credentials Accepted
+\f1 .\
+
+\f0\b Mini App tile missing or does not launch:
+\f1\b0  Confirm the Mini App is marked 
+\f0\b Visible
+\f1\b0  under Room -> Navigator -> Watch (then 
+\f0\b Refresh Navigators
+\f1\b0 ), run 
+\f0\b Refresh App List
+\f1\b0  and 
+\f0\b Print App List
+\f1\b0 , and check the tvOS bundle ID.\
+
+\f0\b Halo push-to-talk says room is not voice-capable:
+\f1\b0  Verify 
+\f2 appleTV.c4z
+\f1  (Voice Build) is installed, 
+\f0\b Voice Status
+\f1\b0  is 
+\f2 Active
+\f1 , and the Apple TV is the room's currently selected Watch source (or check 
+\f2 /var/log/debug/voice_apple.log
+\f1  on the controller).\
 }
