@@ -11,6 +11,17 @@
 	<Item type="file" name="www/icons/device/experience_300.png" c4zDir = "www/icons/device"/>
 	<Item type="file" name="www/icons/device/experience_512.png" c4zDir = "www/icons/device"/>
 	<Item type="file" name="www/icons/device/experience_1024.png" c4zDir = "www/icons/device"/>
+	<Item type="file" name="www/icons/device/experience_20.png" c4zDir = "www/icons/device"/>
+	<Item type="file" name="www/icons/device/experience_30.png" c4zDir = "www/icons/device"/>
+	<Item type="file" name="www/icons/device/experience_40.png" c4zDir = "www/icons/device"/>
+	<Item type="file" name="www/icons/device/experience_50.png" c4zDir = "www/icons/device"/>
+	<Item type="file" name="www/icons/device/experience_60.png" c4zDir = "www/icons/device"/>
+	<Item type="file" name="www/icons/device/experience_80.png" c4zDir = "www/icons/device"/>
+	<Item type="file" name="www/icons/device/experience_100.png" c4zDir = "www/icons/device"/>
+	<Item type="file" name="www/icons/device/experience_110.png" c4zDir = "www/icons/device"/>
+	<Item type="file" name="www/icons/device/experience_120.png" c4zDir = "www/icons/device"/>
+	<Item type="file" name="www/icons/device/experience_130.png" c4zDir = "www/icons/device"/>
+	<Item type="file" name="www/icons/device/experience_140.png" c4zDir = "www/icons/device"/>
 	<Item type="file" name="www/icons/branding/experience_70.png" c4zDir = "www/icons/branding"/>
 	<Item type="file" name="www/icons/branding/experience_90.png" c4zDir = "www/icons/branding"/>
 	<Item type="file" name="www/icons/branding/experience_300.png" c4zDir = "www/icons/branding"/>
