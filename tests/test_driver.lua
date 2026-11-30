@@ -5761,6 +5761,101 @@ function tests.ed25519_falls_back_to_lua_when_native_is_broken()
   if not ok then error(err, 0) end
 end
 
+-- Runs fn with the HMAC backend re-resolved against `openssl_module`
+-- (nil = whatever require finds), restoring both afterwards.
+local function with_hmac_backend(openssl_module, fn)
+  local O = Driver.OpenSSLCrypto
+  local saved_native, saved_module = O._hmac_native, package.loaded.openssl
+  if openssl_module ~= nil then package.loaded.openssl = openssl_module end
+  O._hmac_native = nil
+  local ok, err = pcall(fn, O)
+  O._hmac_native, package.loaded.openssl = saved_native, saved_module
+  if not ok then error(err, 0) end
+end
+
+local HMAC_SHA512_ANSWERS = {
+  ["Jefe|what do ya want for nothing?"] = "164b7a7bfcf819e2e395fbe73b56e0a387bd64222e831fd610270cd7ea250554" ..
+    "9758bf75c05a994a6d034f65f8f0e6fdcaeab1a34d4a6b4b636e070a38bce737",
+  ["|data"] = "768c8b8791fd5a59d1cd1edb860054d746b181926b0551bcff4bd4e135f4bbc8" ..
+    "9e395f9f250f8b582ebe92d3ff63dd401d3ab2af85790b24ecd92dce7466c16d",
+  ["key|data"] = "3c5953a18f7303ec653ba170ae334fafa08e3846f2efe317b87efce82376253c" ..
+    "b52a8c31ddcde5a3a2eee183c2b34cb91f85e64ddbc325f7692b199473579c58",
+}
+
+-- lua-openssl lookalike whose one-shot hmac knows HMAC_SHA512_ANSWERS.
+local function hmac_stub_openssl(state)
+  return { hmac = { hmac = function(alg, data, key, raw)
+    assert_eq(alg, "sha512", "hmac digest name")
+    assert_eq(raw, true, "hmac asks for raw bytes")
+    state.calls = state.calls + 1
+    if state.fail then error("boom") end
+    local hex = HMAC_SHA512_ANSWERS[key .. "|" .. data]
+    return hex and Driver.Bytes.from_hex(hex) or string.rep("n", 64)
+  end } }
+end
+
+function tests.hmac_native_backend_is_adopted_and_used()
+  local state = { calls = 0 }
+  with_hmac_backend(hmac_stub_openssl(state), function(O)
+    assert_eq(O.hmac_backend(), "native", "stub adopted")
+    local before = state.calls
+    assert_eq(Driver.Bytes.hex(O.hmac_sha512("key", "data")), HMAC_SHA512_ANSWERS["key|data"], "native digest")
+    assert_eq(state.calls, before + 1, "one native call per HMAC")
+    O.hkdf_sha512("salt", "info", "ikm")
+    assert_eq(state.calls, before + 3, "HKDF runs both HMACs natively")
+  end)
+end
+
+function tests.hmac_rejects_native_backend_that_fails_known_answers()
+  local B = Driver.Bytes
+  local broken = {
+    {},
+    { hmac = {} },
+    { hmac = { hmac = function() error("unsupported digest") end } },
+    -- Ignores raw and returns hex, as lua-openssl does without the flag.
+    { hmac = { hmac = function(_, data, key)
+      return HMAC_SHA512_ANSWERS[key .. "|" .. data] or string.rep("0", 128)
+    end } },
+    -- Right for RFC 4231 but wrong for an empty key.
+    { hmac = { hmac = function(_, data, key)
+      if key == "" then return string.rep("\0", 64) end
+      return B.from_hex(HMAC_SHA512_ANSWERS[key .. "|" .. data])
+    end } },
+  }
+  for i, module in ipairs(broken) do
+    with_hmac_backend(module, function(O)
+      assert_eq(O.hmac_backend(), "lua", "broken stub " .. i .. " rejected")
+    end)
+  end
+end
+
+function tests.hmac_falls_back_to_lua_when_native_call_fails()
+  local state = { calls = 0 }
+  with_hmac_backend(hmac_stub_openssl(state), function(O)
+    assert_eq(O.hmac_backend(), "native", "stub adopted")
+    state.fail = true
+    with_crypto_self_test_sha512(function()
+      assert_eq(Driver.Bytes.hex(O.hmac_sha512("key", "data")), HMAC_SHA512_ANSWERS["key|data"], "Lua digest")
+    end)
+  end)
+end
+
+function tests.hmac_real_openssl_backend_is_native_and_matches_lua()
+  with_hmac_backend(nil, function(O)
+    assert(O.hmac_backend() == "native", "requires lua-openssl hmac")
+    local cases = {
+      { "", "" }, { "key", "data" }, { string.rep("k", 128), "block-size key" },
+      { string.rep("\255", 200), string.rep("long key ", 50) },
+    }
+    for n, c in ipairs(cases) do
+      local native = O.hmac_sha512(c[1], c[2])
+      O._hmac_native = false
+      assert_eq(Driver.Bytes.hex(native), Driver.Bytes.hex(O.hmac_sha512(c[1], c[2])), "case " .. n)
+      O._hmac_native = nil
+    end
+  end)
+end
+
 function tests.ed25519_real_openssl_backend_is_native()
   local B, E = Driver.Bytes, Driver.Ed25519Pure
   with_ed25519_backend(nil, function(O)
