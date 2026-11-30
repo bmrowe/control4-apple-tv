@@ -2431,8 +2431,40 @@ function OpenSSLCrypto.decrypt(input_key, ciphertext, aad, nonce)
   return OpenSSLCrypto._chacha20_poly1305_decrypt(input_key, nonce, ciphertext, aad)
 end
 
+-- One-shot openssl.hmac.hmac, adopted only if it reproduces RFC 4231 test 2
+-- and an empty-key answer (HKDF salts can be empty).
+local function _resolve_native_hmac()
+  local ok, openssl = pcall(require, "openssl")
+  local hmac = ok and type(openssl) == "table" and type(openssl.hmac) == "table" and openssl.hmac.hmac
+  if type(hmac) ~= "function" then return false end
+  local function native(key, data)
+    return hmac("sha512", data, key, true)
+  end
+  local ran, passed = pcall(function()
+    return native("Jefe", "what do ya want for nothing?") == Bytes.from_hex(
+      "164b7a7bfcf819e2e395fbe73b56e0a387bd64222e831fd610270cd7ea250554" ..
+      "9758bf75c05a994a6d034f65f8f0e6fdcaeab1a34d4a6b4b636e070a38bce737")
+      and native("", "data") == Bytes.from_hex(
+      "768c8b8791fd5a59d1cd1edb860054d746b181926b0551bcff4bd4e135f4bbc8" ..
+      "9e395f9f250f8b582ebe92d3ff63dd401d3ab2af85790b24ecd92dce7466c16d")
+  end)
+  if ran and passed == true then return native end
+  return false
+end
+
+function OpenSSLCrypto.hmac_backend()
+  if OpenSSLCrypto._hmac_native == nil then
+    OpenSSLCrypto._hmac_native = _resolve_native_hmac()
+  end
+  return OpenSSLCrypto._hmac_native and "native" or "lua"
+end
+
 function OpenSSLCrypto.hmac_sha512(key, data)
   assert(type(key) == "string" and type(data) == "string", "HMAC-SHA512 requires string inputs")
+  if OpenSSLCrypto.hmac_backend() == "native" then
+    local ok, mac = pcall(OpenSSLCrypto._hmac_native, key, data)
+    if ok and type(mac) == "string" and #mac == 64 then return mac end
+  end
   local block_size = 128
   if #key > block_size then
     key = _sha512_bytes(key)
@@ -8740,7 +8772,8 @@ function C4Driver.init()
   Log.output("Lua runtime: " .. tostring(_VERSION) ..
     ", chacha20=" .. ChaCha20Poly1305Pure.keystream_backend() ..
     ", ed25519=" .. OpenSSLCrypto.ed25519_backend() ..
-    ", x25519=" .. OpenSSLCrypto.x25519_backend())
+    ", x25519=" .. OpenSSLCrypto.x25519_backend() ..
+    ", hmac=" .. OpenSSLCrypto.hmac_backend())
   Driver.state = Storage.load()
   DEBUGPRINT = Properties and Properties["Debug Mode"] == "On"
   Companion.app_list = Driver.state.app_list or {}
