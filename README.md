@@ -19,8 +19,7 @@ Both are built from the same `driver.lua` and differ only in `driver.xml`.
 | `control4_apple_tv.c4z` | You want to keep Control4's own Apple TV driver. Installs alongside it. |
 | `appleTV.c4z` | You want Halo push-to-talk on this driver. Replaces Control4's `appleTV.c4z`. |
 
-Halo voice only works for a driver installed as `appleTV.c4z` (see
-[docs/halo-voice.md](docs/halo-voice.md)). Installing the voice build updates every
+Halo voice only works for a driver installed as `appleTV.c4z`. Installing the voice build updates every
 native Apple TV device in the project in place, keeping rooms, bindings and
 programming, and asks for a Director restart.
 
@@ -88,4 +87,3 @@ The second command builds both `control4_apple_tv.c4z` and `appleTV.c4z`.
 - `driver.xml`: the standard build's package definition; the voice build adds
   push-to-talk, the voice properties and the native driver's connections at packaging
 - `tests/`: local tests with a mocked Control4 runtime
-- `docs/`: protocol, crypto, testing and hardware notes
