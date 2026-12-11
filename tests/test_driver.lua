@@ -450,6 +450,19 @@ function tests.mdns_cached_port_falls_back_to_default()
   Driver.MDNS.invalidate("192.0.2.10")
 end
 
+function tests.driver_version_comes_from_driver_xml()
+  local old_c4 = C4
+  C4 = { GetDriverConfigInfo = function(_, key) return key == "version" and "102" or "" end }
+  local ok, err = pcall(function()
+    assert_eq(Driver.version(), "102", "driver.xml version")
+    assert_eq(Driver.CompanionClient.system_info_content({})._sv, "102", "system info version")
+    C4 = { GetDriverConfigInfo = function() error("unavailable") end }
+    assert_eq(Driver.version(), "unknown", "version fallback")
+  end)
+  C4 = old_c4
+  assert(ok, err)
+end
+
 -- Fake C4 with just enough surface for MDNS.discover_service_info to run.
 local function with_mdns_c4(fn)
   local old_c4 = C4

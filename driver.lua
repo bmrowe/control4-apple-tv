@@ -16,9 +16,13 @@ require('drivers-common-public.global.lib')
 require('drivers-common-public.global.timer')
 require('drivers-common-public.global.handlers')
 
-local Driver = {
-  VERSION = "0.1.58-dev",
-}
+local Driver = {}
+
+function Driver.version()
+  local ok, version = pcall(C4.GetDriverConfigInfo, C4, "version")
+  if ok and version ~= nil and tostring(version) ~= "" then return tostring(version) end
+  return "unknown"
+end
 
 local function has_c4()
   return C4 ~= nil and C4 ~= _C4_STUB
@@ -4451,7 +4455,7 @@ function CompanionClient:system_info_content()
     _idsID = self.credentials and self.credentials.client_id or "",
     _pubID = "Control4",
     _sf = 256,
-    _sv = Driver.VERSION,
+    _sv = Driver.version(),
     model = "Control4",
     name = "Control4",
   }
@@ -8798,7 +8802,7 @@ function C4Driver.init()
   if not Voice.enabled() then C4MiniApps.refresh_native_apple_tv_drivers() end
   C4Driver.load_persisted_credentials()
   C4Driver.load_persisted_airplay_credentials()
-  Log.debug("driver init " .. Driver.VERSION)
+  Log.debug("driver init " .. Driver.version())
 end
 
 function C4Driver.late_init()
