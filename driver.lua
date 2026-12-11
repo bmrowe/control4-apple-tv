@@ -7475,6 +7475,7 @@ end
 local Voice = {
   selector_property = "Apple TV Selector",
   status_property = "Voice Status",
+  status_variable = "AppleTV Status",
   not_activated = "Not Activated [0]",
   ptt_url = "",
   available = {},
@@ -7510,15 +7511,28 @@ function Voice.activate(selection)
   C4:SendToDevice(bridge, "ACTIVATE", { REMOTE = selection, ID = C4:GetDeviceID() })
 end
 
+-- Voice Coordinator 141+ lists an Apple TV as a target only once its
+-- "AppleTV Status" variable, which the native driver keeps, says activated.
+function Voice.activation_status()
+  return Voice.ptt_url ~= "" and "Remote Activated: IP Control Enabled" or "Not Activated: No IR Configured"
+end
+
 function Voice.set_ptt_url(url)
   Voice.ptt_url = url or ""
   if type(PersistData) == "table" then PersistData.PTT_URL = Voice.ptt_url end
   send_to_player_proxy("SET_PTT_URL", { URL = Voice.ptt_url, Protocol = "Control4" })
   C4Driver.update_property(Voice.status_property, Voice.ptt_url ~= "" and "Active" or "Not Active")
+  if Voice.status_added and C4.SetVariable then
+    pcall(C4.SetVariable, C4, Voice.status_variable, Voice.activation_status())
+  end
 end
 
 function Voice.init()
   if not Voice.enabled() then return end
+  if C4.AddVariable then
+    pcall(C4.AddVariable, C4, Voice.status_variable, Voice.activation_status(), "STRING", true, false)
+    Voice.status_added = true
+  end
   -- AppleBridge only resends ACTIVE on its next status, so restore the URL
   -- a driver update would otherwise lose.
   local saved_url = type(PersistData) == "table" and PersistData.PTT_URL or ""

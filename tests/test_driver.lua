@@ -4764,8 +4764,8 @@ end
 local function with_voice_c4(push_to_talk, body)
   local old_c4, old_properties, old_persist = C4, Properties, PersistData
   local Voice = Driver.C4Driver.Voice
-  local saved_url, saved_available = Voice.ptt_url, Voice.available
-  local env = { device = {}, proxy = {}, lists = {} }
+  local saved_url, saved_available, saved_added = Voice.ptt_url, Voice.available, Voice.status_added
+  local env = { device = {}, proxy = {}, lists = {}, variables = {} }
   C4 = {
     GetCapability = function(_, name) return name == "push-to-talk" and push_to_talk or nil end,
     GetDevicesByC4iName = function(_, name) return name == "AppleBridge.c4z" and { [77] = "Apple Bridge" } or {} end,
@@ -4774,11 +4774,13 @@ local function with_voice_c4(push_to_talk, body)
     SendToDevice = function(_, id, cmd, params) env.device[#env.device + 1] = { id, cmd, params } end,
     SendToProxy = function(_, binding, cmd, params) env.proxy[#env.proxy + 1] = { binding, cmd, params } end,
     UpdatePropertyList = function(_, name, items) env.lists[name] = items end,
+    AddVariable = function(_, name, value) env.variables[name] = value end,
+    SetVariable = function(_, name, value) env.variables[name] = value end,
   }
   Properties, PersistData = {}, {}
-  Voice.ptt_url, Voice.available = "", {}
+  Voice.ptt_url, Voice.available, Voice.status_added = "", {}, nil
   local ok, err = pcall(body, env, Voice)
-  Voice.ptt_url, Voice.available = saved_url, saved_available
+  Voice.ptt_url, Voice.available, Voice.status_added = saved_url, saved_available, saved_added
   C4, Properties, PersistData = old_c4, old_properties, old_persist
   if not ok then error(err, 0) end
 end
@@ -4787,6 +4789,9 @@ function tests.voice_build_activates_through_applebridge_and_answers_voice_coord
   with_voice_c4("True", function(env, Voice)
     local url = "c4vc://3154225226@192.168.1.85:9251/"
     PersistData.CurAppleTV = "Den [2]"
+    Voice.init()
+    assert_eq(env.variables["AppleTV Status"], "Not Activated: No IR Configured", "starts not activated")
+    env.device = {}
     ExecuteCommand("AVAILABLE_CHANGED", { ["2"] = "Den", ["5"] = "Bedroom" })
     assert_eq(env.lists["Apple TV Selector"], "Not Activated [0],Bedroom [5],Den [2]", "selector list")
     assert_eq(Properties["Apple TV Selector"], "Den [2]", "the native driver's selection carries over")
@@ -4801,6 +4806,8 @@ function tests.voice_build_activates_through_applebridge_and_answers_voice_coord
     assert_eq(env.proxy[1][3].Protocol, "Control4", "protocol")
     assert_eq(Properties["Voice Status"], "Active", "status")
     assert_eq(PersistData.PTT_URL, url, "url survives a driver update")
+    assert_eq(env.variables["AppleTV Status"], "Remote Activated: IP Control Enabled",
+      "Voice Coordinator reads the native activation status")
     assert_eq(UIRequest("GET_VOICE_TARGET_TYPE", {}), "<TargetType>appletv</TargetType>", "target type")
     assert_eq(UIRequest("GET_VOICE_TARGET_CONFIG", {}), "<TargetConfig>" .. url .. "</TargetConfig>", "config")
     assert_eq(UIRequest("GET_PTT_URL", {}), "<PTT><URL>" .. url .. "</URL><Protocol>Control4</Protocol></PTT>",
@@ -4815,6 +4822,7 @@ function tests.voice_build_activates_through_applebridge_and_answers_voice_coord
     ExecuteCommand("NOT_ACTIVE", {})
     assert_eq(env.proxy[#env.proxy][3].URL, "", "not active clears the URL")
     assert_eq(UIRequest("GET_VOICE_TARGET_CONFIG", {}), "<TargetConfig></TargetConfig>", "empty config")
+    assert_eq(env.variables["AppleTV Status"], "Not Activated: No IR Configured", "deactivated")
     assert_eq(Driver.C4Driver.asset_url("icons/x.png"), "controller://driver/appleTV/icons/x.png", "asset path")
 
     Voice.ptt_url = ""
@@ -4822,6 +4830,8 @@ function tests.voice_build_activates_through_applebridge_and_answers_voice_coord
     env.device = {}
     Voice.init()
     assert_eq(Voice.ptt_url, url, "init restores the saved URL")
+    assert_eq(env.variables["AppleTV Status"], "Remote Activated: IP Control Enabled",
+      "a restart is activated before AppleBridge resends ACTIVE")
     assert_eq(env.device[1][3].REMOTE, "Bedroom [5]", "init reactivates the saved Apple TV")
   end)
 end
@@ -4832,6 +4842,7 @@ function tests.standard_build_stays_out_of_the_voice_path()
     Voice.init()
     ExecuteCommand("AVAILABLE_CHANGED", { ["2"] = "Den" })
     assert_eq(#env.device, 0, "never activates a HomeKit remote")
+    assert_eq(env.variables["AppleTV Status"], nil, "no activation status variable")
     assert_eq(UIRequest("GET_VOICE_TARGET_TYPE", {}), "<TargetType></TargetType>", "no target type")
     assert_eq(UIRequest("GET_PTT_URL", {}), "<PTT><URL></URL><Protocol></Protocol></PTT>", "no PTT")
     assert_eq(Driver.C4Driver.asset_url("icons/x.png"), "controller://driver/control4_apple_tv/icons/x.png",
