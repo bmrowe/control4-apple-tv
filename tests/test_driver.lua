@@ -6366,6 +6366,313 @@ function tests.pair_setup_m1_to_m6_with_mock_crypto()
   Driver.SRP.verify_M2           = orig_verify_M2
 end
 
+-- The voice build (appleTV.c4z): proxy 5001 is media_service.
+local function with_msp_c4(body)
+  local Companion, C4Driver, MiniApps = Driver.Companion, Driver.C4Driver, Driver.C4MiniApps
+  local MSP = C4Driver.MSP
+  local saved = {
+    np = Companion.now_playing, app = Companion.current_app, ps = Companion.playback_state,
+    pps = Companion.proxy_play_state, key = Companion.media_info_key, item = Companion.announced_item,
+    attention = Companion.attention_state, rows = Companion.app_list_rows, client = Companion.client,
+    sources = MiniApps.room_sources, msp_key = MSP.key, state = Driver.state, launch = C4Driver.launch_app,
+    remote = C4Driver.remote_button_action, connect = C4Driver.connect_companion,
+    monitor = C4Driver.ensure_airplay_monitor_for_room, miniapp = MiniApps.handle_proxy_command,
+    save = Driver.Storage.save,
+  }
+  local env = { proxy = {}, device = {}, events = {}, urls = {}, variables = { [12] = 999 } }
+  C4 = {
+    GetCapability = function(_, name) return name == "apple_tv_media_service" and "True" or nil end,
+    GetDeviceID = function() return 1150 end,
+    GetDriverFileName = function() return "appleTV.c4z" end,
+    GetBoundConsumerDevices = function(_, id, binding)
+      if id ~= 1150 then return {} end
+      return binding == 5001 and { [201] = "Apple TV" } or binding == 5002 and { [202] = "Switcher" } or {}
+    end,
+    GetDeviceVariable = function(_, room, var) return var == 1000 and env.variables[room] or nil end,
+    Base64Encode = function(_, s) return "b64:" .. s end,
+    ParseXml = function(_, xml)
+      local nodes = {}
+      for name, value in xml:gmatch('<arg name="([^"]+)">(.-)</arg>') do
+        nodes[#nodes + 1] = { Attributes = { name = name }, Value = value }
+      end
+      return { ChildNodes = nodes }
+    end,
+    SendToProxy = function(_, binding, command, params)
+      local copy = {}
+      for k, v in pairs(params or {}) do copy[k] = v end
+      env.proxy[#env.proxy + 1] = { binding = binding, command = command, params = copy }
+    end,
+    SendToDevice = function(_, id, command, params) env.device[#env.device + 1] = { id, command, params } end,
+    FireEvent = function(_, name) env.events[#env.events + 1] = name end,
+    urlGet = function(_, url, _, _, callback) env.urls[#env.urls + 1] = { url = url, callback = callback } end,
+  }
+  Properties = {}
+  Companion.now_playing, Companion.current_app = {}, { identifier = "com.netflix.Netflix", name = "Netflix" }
+  Companion.playback_state, Companion.proxy_play_state, Companion.attention_state = nil, nil, nil
+  Companion.media_info_key, Companion.announced_item, Companion.client = nil, nil, nil
+  MiniApps.room_sources = { [11] = 201, [12] = 999, [13] = 202 }
+  MSP.key, MSP.icon_queue, MSP.icon_queued, MSP.icon_missing, MSP.icon_busy = nil, {}, {}, {}, nil
+  Driver.state = { app_icons = {} }
+  C4Driver.connect_companion = function() env.connected = true end
+  C4Driver.ensure_airplay_monitor_for_room = function() end
+
+  local function sent(command, binding)
+    local out = {}
+    for _, s in ipairs(env.proxy) do
+      if s.command == command and (binding == nil or s.binding == binding) then out[#out + 1] = s end
+    end
+    return out
+  end
+  local function events(name)
+    local out = {}
+    for _, s in ipairs(sent("SEND_EVENT")) do
+      if s.params.NAME == name then out[#out + 1] = s.params end
+    end
+    return out
+  end
+
+  local ok, err = pcall(body, env, sent, events)
+  Companion.now_playing, Companion.current_app, Companion.playback_state = saved.np, saved.app, saved.ps
+  Companion.proxy_play_state, Companion.media_info_key, Companion.announced_item = saved.pps, saved.key, saved.item
+  Companion.attention_state, Companion.app_list_rows, Companion.client = saved.attention, saved.rows, saved.client
+  MiniApps.room_sources, MSP.key, Driver.state = saved.sources, saved.msp_key, saved.state
+  MSP.icon_queue, MSP.icon_queued, MSP.icon_missing, MSP.icon_busy = {}, {}, {}, nil
+  C4Driver.launch_app, C4Driver.remote_button_action = saved.launch, saved.remote
+  C4Driver.connect_companion, C4Driver.ensure_airplay_monitor_for_room = saved.connect, saved.monitor
+  MiniApps.handle_proxy_command, Driver.Storage.save = saved.miniapp, saved.save
+  if not ok then error(err, 0) end
+end
+
+function tests.msp_now_playing_sends_queue_room_bars_and_dashboard()
+  with_msp_c4(function(env, sent, events)
+    Driver.C4Driver.handle_airplay_mrp_update({ title = "Pilot", series = "A Show", item_id = "item-7",
+      artwork_url = "https://example.com/a.jpg", playback_state = 1 })
+
+    local bars = sent("UPDATE_MEDIA_INFO", 5001)
+    local last = {}
+    for _, bar in ipairs(bars) do last[bar.params.ROOMID or "none"] = bar.params end
+    assert_eq(last.none.LINE1, "Pilot", "room bar title")
+    assert_eq(last.none.LINE2, "A Show", "room bar subtitle")
+    assert_eq(last.none.IMAGEURL, "b64:https://example.com/a.jpg", "room bar art is base64")
+    assert_eq(last.none.MERGE, "False", "room bar replaces")
+    assert_eq(last["11"].LINE1, "Pilot", "room on the media service proxy")
+    assert_eq(last["13"].LINE1, "Pilot", "room on the switch")
+    assert_eq(last["12"], nil, "room on another device")
+
+    local queue = events("QueueChanged")
+    local args = queue[#queue].EVTARGS
+    assert(args:find("<NowPlayingIndex>1</NowPlayingIndex>", 1, true), "now playing index")
+    assert(args:find("<mediatype>music</mediatype>", 1, true), "media type")
+    assert(args:find("<Title>Pilot</Title><SubTitle>A Show</SubTitle>", 1, true), "queue title")
+    assert(args:find("<ImageUrl>https://example.com/a.jpg</ImageUrl>", 1, true), "queue art")
+    local dash = events("DashboardChanged")
+    assert_eq(dash[#dash].EVTARGS, "<Items>SkipRev Pause SkipFwd</Items>", "playing shows pause")
+    assert_eq(#sent("PLAY"), 0, "no media_player play state")
+    assert_eq(table.concat(env.events, ","), "Now Playing Changed,Playback Started", "events still fire")
+
+    Driver.C4Driver.handle_airplay_mrp_update({ playback_state = 2 })
+    dash = events("DashboardChanged")
+    assert_eq(dash[#dash].EVTARGS, "<Items>SkipRev Play SkipFwd</Items>", "paused shows play")
+
+    local before = #env.proxy
+    Driver.C4Driver.handle_airplay_mrp_update({ playback_state = 2 })
+    assert_eq(#env.proxy, before, "nothing new to send")
+
+    Driver.C4Driver.handle_airplay_mrp_update({ playback_state = 3 })
+    bars = sent("UPDATE_MEDIA_INFO", 5001)
+    local stopped = bars[#bars].params
+    assert_eq(stopped.LINE1, "Netflix", "stopped shows the app")
+    assert_eq(stopped.LINE2, "Apple TV", "stopped subtitle")
+    assert_eq(stopped.IMAGEURL, "b64:controller://driver/appleTV/icons/device/experience_512.png",
+      "device icon fallback follows the file name")
+
+    Driver.C4Driver.set_attention_state(1)
+    bars = sent("UPDATE_MEDIA_INFO", 5001)
+    assert_eq(bars[#bars].params.LINE1, "Apple TV is asleep", "asleep")
+  end)
+end
+
+function tests.msp_get_queue_answers_the_asking_navigator()
+  with_msp_c4(function(env, sent, events)
+    Driver.Companion.now_playing = { title = "Song", artist = "Band", artwork_url = "https://x/y.jpg" }
+    ReceivedFromProxy(5001, "GetQueue", { NAVID = "nav1", ROOMID = "11", SEQ = "5" })
+    local reply = sent("DATA_RECEIVED")[1].params
+    assert_eq(reply.NAVID, "nav1", "reply navigator")
+    assert_eq(reply.SEQ, "5", "reply sequence")
+    local queue = events("QueueChanged")
+    assert_eq(queue[#queue].NAVID, "nav1", "queue to the asking navigator")
+    assert_eq(queue[#queue].ROOMS, "11", "queue for its room")
+    assert(queue[#queue].EVTARGS:find("<ImageUrl>https://x/y.jpg</ImageUrl>", 1, true), "art")
+
+    env.proxy = {}
+    ReceivedFromProxy(5001, "GetDashboard", { NAVID = "nav1", SEQ = "6" })
+    assert_eq(#events("DashboardChanged"), 1, "dashboard on request")
+    ReceivedFromProxy(5001, "GetSettings", { NAVID = "nav1", SEQ = "7" })
+    assert_eq(#sent("DATA_RECEIVED"), 2, "quiet requests are answered")
+
+    env.proxy = {}
+    Driver.C4MiniApps.room_sources[12] = 201
+    Driver.C4Driver.MSP.room_source_changed(12, "201")
+    assert_eq(sent("UPDATE_MEDIA_INFO")[1].params.ROOMID, "12", "a room that switches over gets the bar")
+    Driver.C4Driver.MSP.room_source_changed(14, "999")
+    assert_eq(#sent("UPDATE_MEDIA_INFO"), 1, "a room on another device does not")
+  end)
+end
+
+function tests.msp_browse_lists_apps_with_icons_and_open_switches_the_room()
+  with_msp_c4(function(env, sent)
+    Driver.Companion.app_list_rows = {
+      { name = "Netflix", identifier = "com.netflix.Netflix" },
+      { name = "YouTube", identifier = "com.google.ios.youtube" },
+    }
+    Driver.state.app_icons["com.netflix.Netflix"] = "https://icons/netflix.jpg"
+    ReceivedFromProxy(5001, "Browse", { NAVID = "nav1", SEQ = "1", SCREENID = "AppsScreen" })
+    local list = sent("DATA_RECEIVED")[1].params.DATA
+    assert(list:find("<id>com.netflix.Netflix</id><title>Netflix</title><default_action>OpenApp</default_action>" ..
+      '<image_list width="300" height="300">https://icons/netflix.jpg</image_list>', 1, true), "netflix item")
+    assert(list:find("<title>YouTube</title>", 1, true), "youtube item")
+    assert(list:find("controller://driver/appleTV/icons/device/experience_512.png", 1, true),
+      "fallback icon until looked up")
+
+    local saved_state
+    Driver.Storage.save = function(state) saved_state = state end
+    assert_eq(#env.urls, 1, "one lookup at a time, only for the missing icon")
+    assert_eq(env.urls[1].url, "https://itunes.apple.com/lookup?bundleId=com.google.ios.youtube", "lookup url")
+    env.urls[1].callback(1, '{"results":[{"artworkUrl512":"https:\\/\\/is1.mzstatic.com\\/a\\/512x512bb.jpg"}]}', 200)
+    assert_eq(Driver.state.app_icons["com.google.ios.youtube"], "https://is1.mzstatic.com/a/300x300bb.jpg",
+      "icon stored at list size")
+    assert_eq(saved_state.app_icons["com.google.ios.youtube"], "https://is1.mzstatic.com/a/300x300bb.jpg",
+      "icons persist")
+
+    Driver.Companion.app_list_rows[3] = { name = "TV", identifier = "com.apple.TVWatchList" }
+    Driver.C4Driver.MSP.fetch_icons(Driver.Companion.app_list_rows)
+    env.urls[2].callback(2, '{"resultCount":0,"results":[]}', 200)
+    assert(env.urls[3].url:find("&entity=tvSoftware", 1, true), "tvOS lookup second")
+    env.urls[3].callback(3, '{"resultCount":0,"results":[]}', 200)
+    assert_eq(Driver.state.app_icons["com.apple.TVWatchList"], nil, "not listed keeps the fallback")
+    Driver.C4Driver.MSP.fetch_icons(Driver.Companion.app_list_rows)
+    assert_eq(#env.urls, 3, "a missing icon is not looked up again")
+
+    local launched = {}
+    Driver.C4Driver.launch_app = function(id) launched[#launched + 1] = id end
+    ReceivedFromProxy(5001, "OpenApp", { NAVID = "nav1", SEQ = "2", ROOMID = "12",
+      ARGS = '<args><arg name="id">com.netflix.Netflix</arg></args>' })
+    assert_eq(launched[1], "com.netflix.Netflix", "opens the app")
+    assert_eq(env.device[1][1], 12, "room on another device")
+    assert_eq(env.device[1][2], "SELECT_VIDEO_DEVICE", "switches to the Apple TV")
+    assert_eq(env.device[1][3].deviceid, 201, "the media service proxy")
+
+    env.variables[11] = 201
+    ReceivedFromProxy(5001, "OpenApp", { ROOMID = "11", ARGS = '<args><arg name="id">com.netflix.Netflix</arg></args>' })
+    assert_eq(#env.device, 1, "a room already watching is left alone")
+    assert_eq(#launched, 2, "and the app still opens")
+  end)
+end
+
+-- The voice build declares both capabilities.
+function tests.msp_voice_build_answers_voice_and_now_playing()
+  with_msp_c4(function(_, sent, events)
+    C4.GetCapability = function(_, name)
+      return (name == "apple_tv_media_service" or name == "push-to-talk") and "True" or nil
+    end
+    local saved_persist = PersistData
+    PersistData = {}
+    local url = "c4vc://1@192.0.2.10:9251/"
+    local ok, err = pcall(function()
+      ExecuteCommand("ACTIVE", { URL = url, ID = "1" })
+      assert_eq(sent("SET_PTT_URL", 5001)[1].params.URL, url, "proxy learns the PTT URL")
+      assert_eq(UIRequest("GET_VOICE_TARGET_CONFIG", {}), "<TargetConfig>" .. url .. "</TargetConfig>", "voice target")
+      assert_eq(UIRequest("GET_VOICE_TARGET_TYPE", {}), "<TargetType>appletv</TargetType>", "voice target type")
+      Driver.C4Driver.publish_now_playing()
+      assert(#events("QueueChanged") > 0, "now playing is still published")
+    end)
+    ExecuteCommand("NOT_ACTIVE", {})
+    PersistData = saved_persist
+    if not ok then error(err, 0) end
+  end)
+end
+
+function tests.msp_links_the_apple_tv_to_its_switch_once()
+  with_msp_c4(function()
+    local bound, binds = {}, {}
+    C4.GetBoundProviderDevice = function(_, device, binding) return bound[device .. ":" .. binding] or 0 end
+    C4.Bind = function(_, provider, output, consumer, input, class)
+      binds[#binds + 1] = table.concat({ provider, output, consumer, input, class }, " ")
+      bound[consumer .. ":" .. input] = provider
+    end
+    Driver.C4Driver.MSP.link_switch()
+    assert_eq(table.concat(binds, ", "), "201 2002 202 1002 HDMI, 201 4002 202 3002 HDMI", "both links are made")
+    Driver.C4Driver.MSP.link_switch()
+    assert_eq(#binds, 2, "links that exist are left alone")
+    bound = {}
+    C4.GetCapability = function() return nil end
+    Driver.C4Driver.MSP.link_switch()
+    assert_eq(#binds, 2, "the media_player build never binds")
+  end)
+end
+
+function tests.msp_browse_with_no_apps_refreshes_the_list()
+  with_msp_c4(function(_, sent)
+    local refreshed = 0
+    local saved = Driver.C4Driver.refresh_app_list
+    Driver.C4Driver.refresh_app_list = function() refreshed = refreshed + 1 end
+    Driver.Companion.app_list_rows = {}
+    ReceivedFromProxy(5001, "Browse", { NAVID = "nav1", SEQ = "1" })
+    Driver.C4Driver.refresh_app_list = saved
+    assert_eq(refreshed, 1, "asks the Apple TV for its apps")
+    assert(sent("DATA_RECEIVED")[1].params.DATA:find("<title>No apps yet</title>", 1, true), "placeholder")
+  end)
+end
+
+function tests.msp_remote_keys_and_transport_reach_the_apple_tv()
+  with_msp_c4(function(_, sent)
+    local pressed = {}
+    Driver.C4Driver.remote_button_action = function(hid, action) pressed[#pressed + 1] = hid .. ":" .. tostring(action) end
+    ReceivedFromProxy(5001, "UP", {})
+    ReceivedFromProxy(5001, "START_DOWN", {})
+    ReceivedFromProxy(5001, "STOP_DOWN", {})
+    ReceivedFromProxy(5001, "PAUSE", { NAVID = "nav1", SEQ = "9" })
+    ReceivedFromProxy(5001, "SKIP_FWD", {})
+    ReceivedFromProxy(5002, "PASSTHROUGH", { PASSTHROUGH_COMMAND = "LEFT" })
+    assert_eq(table.concat(pressed, ","), "UP:nil,DOWN:down,DOWN:up,PLAY_PAUSE:nil,RIGHT:nil,LEFT:nil", "keys")
+    assert_eq(sent("DATA_RECEIVED")[1].params.SEQ, "9", "a navigator's key is answered")
+  end)
+end
+
+function tests.msp_switch_selects_the_apple_tv_and_keeps_mini_apps()
+  with_msp_c4(function(env, sent)
+    local forwarded = {}
+    Driver.C4MiniApps.handle_proxy_command = function(binding, command, params)
+      forwarded[#forwarded + 1] = binding .. ":" .. command .. ":" .. tostring(params.INPUT)
+    end
+    ReceivedFromProxy(5002, "SET_INPUT", { INPUT = "1002", OUTPUT = "2000" })
+    local changed = sent("INPUT_OUTPUT_CHANGED", 5002)
+    assert_eq(changed[1].params.INPUT, "1002", "switch reports its input")
+    assert_eq(changed[1].params.OUTPUT, "2000", "and output")
+    assert_eq(env.connected, true, "selecting the Apple TV connects to it")
+    assert_eq(#forwarded, 0, "its own input is not a Mini App")
+    assert(#sent("UPDATE_MEDIA_INFO") > 0, "now playing published on select")
+
+    ReceivedFromProxy(5002, "SET_INPUT", { INPUT = "3103", OUTPUT = "2000" })
+    assert_eq(forwarded[1], "5002:SET_INPUT:3103", "Mini App inputs launch as before")
+    assert_eq(#sent("INPUT_OUTPUT_CHANGED", 5002), 2, "and report the switch")
+  end)
+end
+
+function tests.standard_builds_ignore_navigator_requests()
+  with_msp_c4(function(env, sent)
+    C4.GetCapability = function() return nil end
+    Driver.C4Driver.handle_airplay_mrp_update({ title = "Pilot", playback_state = 1 })
+    ReceivedFromProxy(5001, "GetQueue", { NAVID = "nav1", SEQ = "5" })
+    assert_eq(#sent("SEND_EVENT"), 0, "no queue or dashboard")
+    assert_eq(#sent("DATA_RECEIVED"), 0, "no navigator replies")
+    assert_eq(sent("UPDATE_MEDIA_INFO")[1].params.IMAGEURL,
+      "controller://driver/appleTV/icons/device/experience_512.png", "media_player info is not base64")
+    assert_eq(sent("UPDATE_MEDIA_INFO")[1].params.ROOMID, nil, "no per-room copies")
+    assert_eq(#sent("PLAY"), 1, "media_player play state")
+  end)
+end
+
 local names = {}
 for name in pairs(tests) do
   names[#names + 1] = name

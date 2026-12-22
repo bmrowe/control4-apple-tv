@@ -8,7 +8,7 @@ cloud service needed.
 - Launch apps by name, bundle id or deep link, and Control4 Mini Apps
 - Power, screensaver, Home screen, play state and now playing as properties,
   variables, events and conditionals
-- Optional Halo push-to-talk voice
+- Optional Halo push-to-talk voice, and now playing with artwork on Navigators
 
 ## Two Builds
 
@@ -17,11 +17,21 @@ Both are built from the same `driver.lua` and differ only in `driver.xml`.
 | File | Use it when |
 |---|---|
 | `control4_apple_tv.c4z` | You want to keep Control4's own Apple TV driver. Installs alongside it. |
-| `appleTV.c4z` | You want Halo push-to-talk on this driver. Replaces Control4's `appleTV.c4z`. |
+| `appleTV.c4z` | You want Halo push-to-talk, and now playing on Halo and iOS. Replaces Control4's `appleTV.c4z`. |
 
 Halo voice only works for a driver installed as `appleTV.c4z`. Installing the voice build updates every
-native Apple TV device in the project in place, keeping rooms, bindings and
-programming, and asks for a Director restart.
+Apple TV device in the project that uses `appleTV.c4z`, and may ask for a Director restart.
+
+**Back up the project first.** From version 111 this build is a media service, so Control4
+recreates the Apple TV device when it updates from Control4's own driver or from version
+110 or earlier. Settings, pairing and Mini App connections made in an earlier voice build
+stay, but for each Apple TV you need to:
+
+1. Before updating, note where its AV Outs go and disconnect them.
+2. After updating, connect the App Switcher's `HDMI Out` (and `Audio Out`, if you used it)
+   to the same inputs.
+3. Check the room's Watch list and any programming that used the Apple TV, and refresh
+   Navigators.
 
 ## Setup
 
@@ -37,8 +47,7 @@ For the voice build also:
    driver.
 5. Choose the Apple TV in `Apple TV Selector`; `Voice Status` should read `Active`.
 6. Turn off auto-update for `appleTV.c4z` in Composer's Manage Drivers, so a
-   Control4 update can't replace it. To go back, update the devices to Control4's
-   `appleTV.c4z` again.
+   Control4 update can't replace it. To go back, restore the project backup.
 
 With the standard build, Halo voice can still go through the native driver:
 set `After Mini App Launch = Select Native Apple TV Driver` and pick the native
@@ -71,8 +80,9 @@ GUIDE, INFO, CANCEL and colour buttons can be remapped in properties.
   Volume Up/Down, Control Center, App Switcher, Sleep, Wake, Launch App, Launch App
   By ID
 
-Now playing needs the AirPlay pairing. Navigators don't draw media info for this kind
-of device, so the Now Playing card stays generic; use the variables and events.
+Now playing needs the AirPlay pairing. With the voice build, Navigators show the title and
+artwork, and selecting the Apple TV lists its apps to open. Navigators don't draw media info
+for the standard build's kind of device, so use the variables and events there.
 
 ## Development
 
@@ -84,6 +94,6 @@ python3 tools/package_driver.py
 The second command builds both `control4_apple_tv.c4z` and `appleTV.c4z`.
 
 - `driver.lua`: the driver, including the Companion, AirPlay/MRP and crypto code
-- `driver.xml`: the standard build's package definition; the voice build adds
-  push-to-talk, the voice properties and the native driver's connections at packaging
+- `driver.xml`: the standard build's package definition; the voice build's
+  media service proxy, connections, push-to-talk and voice properties are added at packaging
 - `tests/`: local tests with a mocked Control4 runtime

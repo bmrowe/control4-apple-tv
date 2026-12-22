@@ -5760,6 +5760,7 @@ function C4MiniApps.register_rooms()
     C4MiniApps.room_sources[room_id] = tonumber(C4:GetDeviceVariable(room_id, 1000)) or 0
     RegisterVariableListener(room_id, 1000, function(idDevice, _, strValue)
       C4MiniApps.room_sources[idDevice] = tonumber(strValue) or 0
+      if C4Driver.MSP then C4Driver.MSP.room_source_changed(idDevice, strValue) end
     end)
   end
 end
@@ -7375,6 +7376,7 @@ function C4Driver.set_attention_state(state)
   C4Driver.update_property("Display State", display)
   C4Driver.set_variable("DISPLAY_STATE", display)
   C4Driver.set_variable("POWERED_ON", state ~= 1)
+  if C4Driver.MSP then C4Driver.MSP.publish() end
   if previous == nil then return end
   if (previous == 1) ~= (state == 1) then
     fire_event(state == 1 and "Powered Off" or "Powered On")
@@ -7404,6 +7406,7 @@ function C4Driver.publish_current_app()
     Companion.announced_app = app.identifier
     if not first then fire_event("App Changed") end
   end
+  if C4Driver.MSP then C4Driver.MSP.publish() end
 end
 
 local NOW_PLAYING_FIELDS = { "title", "artist", "album", "series", "item_id", "artwork_url",
@@ -7422,15 +7425,323 @@ function C4Driver.asset_url(path)
 end
 local PLAYER_PROXY = 5001
 
-local function send_to_player_proxy(command, params, ...)
+local function send_to_player_proxy_binding(binding, command, params, ...)
   if has_c4() and C4.SendToProxy then
-    pcall(C4.SendToProxy, C4, PLAYER_PROXY, command, params or {}, ...)
+    pcall(C4.SendToProxy, C4, binding, command, params or {}, ...)
   end
+end
+
+local function send_to_player_proxy(command, params, ...)
+  send_to_player_proxy_binding(PLAYER_PROXY, command, params, ...)
+end
+
+-- media_service build: Halo and iOS draw now playing (queue, room bar) only for
+-- this proxy. Its hidden output feeds the App Switcher, whose HDMI out the
+-- TV or receiver binds to, as in the Xbox driver.
+local MSP = { proxy = PLAYER_PROXY, switch = 5002, switch_input = 1002, icon_queue = {},
+  icon_queued = {}, icon_missing = {} }
+C4Driver.MSP = MSP
+
+function C4Driver.media_service()
+  if not (has_c4() and C4.GetCapability) then return false end
+  local ok, value = pcall(C4.GetCapability, C4, "apple_tv_media_service")
+  return ok and string.upper(tostring(value or "")) == "TRUE"
+end
+
+local XML_ESCAPES = { ["<"] = "&lt;", [">"] = "&gt;", ["&"] = "&amp;", ['"'] = "&quot;", ["'"] = "&apos;" }
+local XML_ENTITIES = { lt = "<", gt = ">", quot = '"', apos = "'", amp = "&" }
+
+function MSP.escape(value)
+  return (tostring(value or ""):gsub("[<>&\"']", XML_ESCAPES))
+end
+
+function MSP.tag(name, value)
+  return "<" .. name .. ">" .. MSP.escape(value) .. "</" .. name .. ">"
+end
+
+function MSP.send_event(name, body, nav_id, room_id)
+  send_to_player_proxy("SEND_EVENT", { NAVID = nav_id, ROOMS = room_id, NAME = name, EVTARGS = body or "" },
+    "COMMAND")
+end
+
+function MSP.data_received(params, data)
+  if params and params.NAVID and params.SEQ then
+    send_to_player_proxy("DATA_RECEIVED", { NAVID = params.NAVID, SEQ = params.SEQ, DATA = data or "" })
+  end
+end
+
+function MSP.nav_args(params)
+  local args = {}
+  for name, value in tostring(params and params.ARGS or ""):gmatch('<arg name="([^"]+)">(.-)</arg>') do
+    args[name] = (value:gsub("&(%a+);", XML_ENTITIES))
+  end
+  return args
+end
+
+function MSP.proxy_id(binding)
+  if not (has_c4() and C4.GetBoundConsumerDevices and C4.GetDeviceID) then return nil end
+  local ok, consumers = pcall(function() return C4:GetBoundConsumerDevices(C4:GetDeviceID(), binding) end)
+  local id = ok and type(consumers) == "table" and next(consumers) or nil
+  return tonumber(id)
+end
+
+-- Director autobinds the hidden links only when it creates the proxies, so an
+-- update from the media_player build leaves the Apple TV with no path to a room.
+function MSP.link_switch()
+  if not (C4Driver.media_service() and C4.Bind and C4.GetBoundProviderDevice) then return end
+  local player, switch = MSP.proxy_id(MSP.proxy), MSP.proxy_id(MSP.switch)
+  if not (player and switch) then
+    Log.error("cannot link the Apple TV to its App Switcher: a proxy is missing")
+    return
+  end
+  for _, link in ipairs({ { "video", 2002, MSP.switch_input }, { "audio", 4002, 3002 } }) do
+    local name, output, input = link[1], link[2], link[3]
+    local function linked()
+      local ok, provider = pcall(C4.GetBoundProviderDevice, C4, switch, input)
+      return ok and tonumber(provider) == player
+    end
+    if not linked() then
+      local ok, err = pcall(C4.Bind, C4, player, output, switch, input, "HDMI")
+      Log.output("App Switcher " .. name .. " link: " ..
+        (not ok and "failed, " .. tostring(err) or linked() and "connected" or "requested, not confirmed yet"))
+    end
+  end
+end
+
+function MSP.is_own_device(device_id)
+  device_id = tonumber(device_id)
+  return device_id ~= nil and device_id ~= 0 and
+    (device_id == MSP.proxy_id(MSP.proxy) or device_id == MSP.proxy_id(MSP.switch))
+end
+
+function MSP.rooms_watching()
+  local rooms = {}
+  for room_id, device_id in pairs(C4MiniApps.room_sources or {}) do
+    if MSP.is_own_device(device_id) then rooms[#rooms + 1] = tonumber(room_id) or room_id end
+  end
+  table.sort(rooms, function(a, b) return tostring(a) < tostring(b) end)
+  return rooms
+end
+
+function MSP.icons()
+  Driver.state = Driver.state or {}
+  Driver.state.app_icons = Driver.state.app_icons or {}
+  return Driver.state.app_icons
+end
+
+function MSP.fallback_art()
+  return C4Driver.asset_url("icons/device/experience_512.png")
+end
+
+function MSP.now_playing()
+  local app = Companion.current_app or {}
+  local app_name = app.name or ""
+  local app_art = app.identifier and MSP.icons()[app.identifier] or MSP.fallback_art()
+  if Companion.attention_state == 1 then
+    return { title = "Apple TV is asleep", subtitle = "", album = "", app = "", image = MSP.fallback_art() }
+  end
+  local now_playing = Companion.now_playing or {}
+  if Companion.playback_state ~= 3 and now_playing.title and now_playing.title ~= "" then
+    return { title = now_playing.title, subtitle = now_playing.artist or now_playing.series or app_name,
+      album = now_playing.album or "", app = app_name, image = now_playing.artwork_url or app_art }
+  end
+  return { title = app_name ~= "" and app_name or "Apple TV", subtitle = app_name ~= "" and "Apple TV" or "",
+    album = "", app = app_name, image = app_art }
+end
+
+-- The Now Playing screen reads its art from the queue item's ImageUrl.
+function MSP.publish_queue(np, nav_id, room_id)
+  local item = "<item>" .. MSP.tag("id", 1) .. MSP.tag("mediatype", "music") .. MSP.tag("Title", np.title) ..
+    MSP.tag("SubTitle", np.subtitle) .. MSP.tag("ImageUrl", np.image) ..
+    '<image_list width="512" height="512">' .. MSP.escape(np.image) .. "</image_list></item>"
+  MSP.send_event("QueueChanged", MSP.tag("NowPlayingIndex", 1) .. "<List>" .. item .. "</List>" ..
+    "<NowPlaying><can_shuffle>false</can_shuffle><can_repeat>false</can_repeat></NowPlaying>", nav_id, room_id)
+end
+
+function MSP.publish_dashboard()
+  local playing = Companion.proxy_play_state == "PLAY"
+  MSP.send_event("DashboardChanged", MSP.tag("Items", playing and "SkipRev Pause SkipFwd" or "SkipRev Play SkipFwd"))
+end
+
+function MSP.room_bar(np, room_id)
+  local info = { LINE1 = np.title, LINE2 = np.subtitle ~= np.title and np.subtitle or "", LINE3 = np.album,
+    LINE4 = "", TITLE = np.title, ARTIST = np.subtitle, ALBUM = np.album, GENRE = np.app, MERGE = "False",
+    IMAGEURL = (has_c4() and C4.Base64Encode) and C4:Base64Encode(np.image) or np.image,
+    ROOMID = room_id and tostring(room_id) or nil }
+  send_to_player_proxy("UPDATE_MEDIA_INFO", info, "COMMAND", true)
+end
+
+function MSP.publish_room_bars(np)
+  MSP.room_bar(np)
+  for _, room_id in ipairs(MSP.rooms_watching()) do MSP.room_bar(np, room_id) end
+end
+
+function MSP.publish(force)
+  if not C4Driver.media_service() then return end
+  local np = MSP.now_playing()
+  local key = table.concat({ np.title, np.subtitle, np.image, tostring(Companion.proxy_play_state) }, "\n")
+  if key == MSP.key and not force then return end
+  MSP.key = key
+  MSP.publish_room_bars(np)
+  MSP.publish_queue(np)
+  MSP.publish_dashboard()
+end
+
+function MSP.room_source_changed(room_id, device_id)
+  if C4Driver.media_service() and MSP.is_own_device(device_id) then
+    MSP.room_bar(MSP.now_playing(), room_id)
+  end
+end
+
+-- Opening an app from a room's screen also switches that room to the Apple TV.
+function MSP.put_room_on_device(room_id)
+  room_id = tonumber(room_id)
+  local own = MSP.proxy_id(MSP.proxy)
+  if not (room_id and room_id ~= 0 and own and has_c4() and C4.SendToDevice) then return end
+  local current = (C4MiniApps.room_sources or {})[room_id]
+  if C4.GetDeviceVariable then
+    local ok, value = pcall(function() return C4:GetDeviceVariable(room_id, 1000) end)
+    if ok then current = tonumber(value) end
+  end
+  if MSP.is_own_device(current) then return end
+  Log.debug("room " .. room_id .. " to the Apple TV, to open an app")
+  C4:SendToDevice(room_id, "SELECT_VIDEO_DEVICE", { deviceid = own })
+end
+
+-- App icons come from the App Store lookup; Apple's own apps aren't listed.
+function MSP.artwork(data, field)
+  local url = tostring(data or ""):match('"' .. field .. '"%s*:%s*"([^"]+)"')
+  return url and (url:gsub("\\/", "/"):gsub("%d+x%d+bb", "300x300bb"))
+end
+
+function MSP.lookup_icon(bundle_id, done)
+  local function get(query, field, otherwise)
+    local ok = pcall(C4.urlGet, C4, "https://itunes.apple.com/lookup?bundleId=" .. bundle_id .. query, {}, false,
+      function(_, data, code)
+        local url = tonumber(code) == 200 and MSP.artwork(data, field)
+        if url then return done(url) end
+        if otherwise then return otherwise() end
+        done(nil)
+      end)
+    if not ok then done(nil) end
+  end
+  get("", "artworkUrl512", function() get("&entity=tvSoftware", "artworkUrl100") end)
+end
+
+function MSP.next_icon()
+  if MSP.icon_busy then return end
+  local bundle_id = table.remove(MSP.icon_queue, 1)
+  if not bundle_id then
+    if MSP.icons_changed then
+      MSP.icons_changed = nil
+      Storage.save(Driver.state)
+    end
+    return
+  end
+  MSP.icon_queued[bundle_id] = nil
+  MSP.icon_busy = true
+  MSP.lookup_icon(bundle_id, function(url)
+    MSP.icon_busy = false
+    if url then
+      MSP.icons()[bundle_id] = url
+      MSP.icons_changed = true
+    else
+      MSP.icon_missing[bundle_id] = true
+    end
+    MSP.next_icon()
+  end)
+end
+
+function MSP.fetch_icons(rows)
+  if not (has_c4() and C4.urlGet) then return end
+  local icons = MSP.icons()
+  for _, app in ipairs(rows or {}) do
+    local id = app.identifier
+    if type(id) == "string" and id:match("^[%w_-]+%.[%w._-]+$") and not icons[id] and not MSP.icon_missing[id]
+        and not MSP.icon_queued[id] then
+      MSP.icon_queued[id] = true
+      MSP.icon_queue[#MSP.icon_queue + 1] = id
+    end
+  end
+  MSP.next_icon()
+end
+
+function MSP.browse_list()
+  local rows = Companion.app_list_rows or {}
+  local items = {}
+  for _, app in ipairs(rows) do
+    local icon = MSP.icons()[app.identifier] or MSP.fallback_art()
+    items[#items + 1] = "<item>" .. MSP.tag("id", app.identifier) .. MSP.tag("title", app.name) ..
+      MSP.tag("default_action", "OpenApp") .. '<image_list width="300" height="300">' .. MSP.escape(icon) ..
+      "</image_list></item>"
+  end
+  if #items == 0 then
+    pcall(C4Driver.refresh_app_list)
+    items[1] = "<item>" .. MSP.tag("title", "No apps yet") ..
+      MSP.tag("subtitle", "The list loads once the Apple TV is paired and awake") .. "</item>"
+  end
+  MSP.fetch_icons(rows)
+  return "<List>" .. table.concat(items) .. "</List>"
+end
+
+local MSP_QUIET = { GetSettings = true, GetSearchFilters = true, DESTROY_NAV = true, DEVICE_DESELECTED = true,
+  CAPABILITIES_CHANGED = true, AV_BINDINGS_CHANGED = true, PROXY_NAME = true, DEFAULT_ROOM = true }
+
+function MSP.room_selected()
+  if not Companion.client or Companion.client.state == "DISCONNECTED" then pcall(C4Driver.connect_companion) end
+  pcall(C4Driver.ensure_airplay_monitor_for_room, "room selected")
+end
+
+-- Navigator requests, then remote keys through the shared proxy handler.
+function MSP.proxy_command(command, params, args)
+  params = params or {}
+  if command == "Browse" then
+    MSP.data_received(params, MSP.browse_list())
+  elseif command == "OpenApp" then
+    local id = (args or {}).id or MSP.nav_args(params).id
+    MSP.data_received(params, "")
+    if id and id ~= "" then
+      MSP.put_room_on_device(params.ROOMID)
+      C4Driver.launch_app(id)
+    end
+  elseif command == "GetDashboard" then
+    MSP.data_received(params, "")
+    MSP.publish_dashboard()
+  elseif command == "GetQueue" then
+    MSP.data_received(params, "")
+    MSP.publish(true)
+    MSP.publish_queue(MSP.now_playing(), params.NAVID, params.ROOMID)
+  elseif command == "DEVICE_SELECTED" or command == "SELECT_SOURCE" then
+    MSP.data_received(params, "")
+    MSP.room_selected()
+    MSP.publish(true)
+  elseif MSP_QUIET[command] then
+    MSP.data_received(params, "")
+  else
+    local result = C4MiniApps.handle_proxy_command(MSP.proxy, command, params)
+    MSP.data_received(params, "")
+    return result
+  end
+end
+
+function MSP.switch_command(command, params)
+  params = params or {}
+  if command == "SET_INPUT" then
+    send_to_player_proxy_binding(MSP.switch, "INPUT_OUTPUT_CHANGED", { INPUT = params.INPUT, OUTPUT = params.OUTPUT })
+    if tonumber(params.INPUT) == MSP.switch_input then
+      MSP.room_selected()
+      MSP.publish(true)
+      return nil
+    end
+  end
+  return C4MiniApps.handle_proxy_command(MSP.switch, command, params)
 end
 
 -- Navigators (tested on Halo and iOS) don't draw media info for a media_player
 -- device; it is sent anyway for UIs that might.
 function C4Driver.publish_now_playing()
+  local media_service = C4Driver.media_service()
+  if media_service then MSP.publish() end
   local now_playing = Companion.now_playing or {}
   C4Driver.update_property("Now Playing", Companion.render_now_playing(now_playing))
   if Companion.playback_state == 3 then now_playing = {} end
@@ -7449,7 +7760,7 @@ function C4Driver.publish_now_playing()
   local key = table.concat({ info.TITLE, info.ARTIST, info.ALBUM, info.GENRE, info.IMAGEURL }, "\n")
   if key == Companion.media_info_key then return end
   Companion.media_info_key = key
-  send_to_player_proxy("UPDATE_MEDIA_INFO", info, "COMMAND", true)
+  if not media_service then send_to_player_proxy("UPDATE_MEDIA_INFO", info, "COMMAND", true) end
   local item = title .. "\n" .. info.ARTIST
   if title ~= "" and item ~= Companion.announced_item then
     Companion.announced_item = item
@@ -7467,7 +7778,7 @@ function C4Driver.set_playback_state(state)
   local proxy_state = PROXY_PLAY_STATES[state] or "STOP"
   if proxy_state ~= Companion.proxy_play_state then
     Companion.proxy_play_state = proxy_state
-    send_to_player_proxy(proxy_state)
+    if C4Driver.media_service() then MSP.publish() else send_to_player_proxy(proxy_state) end
     fire_event(PROXY_PLAY_EVENTS[proxy_state])
   end
   if stop_changed then C4Driver.publish_now_playing() end
@@ -8812,6 +9123,8 @@ function C4Driver.late_init()
   C4MiniApps.register_rooms()
   C4Driver.add_variables()
   Voice.init()
+  MSP.link_switch()
+  MSP.publish(true)
   Log.debug("driver late init")
 end
 
@@ -8888,7 +9201,11 @@ OSE.OnPIP = function()
 end
 
 -- RFP: Proxy command dispatch — route all proxy bindings to handle_proxy_command
-local function rfp_handler(idBinding, strCommand, tParams)
+local function rfp_handler(idBinding, strCommand, tParams, args)
+  if (idBinding == MSP.proxy or idBinding == MSP.switch) and C4Driver.media_service() then
+    if idBinding == MSP.proxy then return MSP.proxy_command(strCommand, tParams, args) end
+    return MSP.switch_command(strCommand, tParams)
+  end
   return C4MiniApps.handle_proxy_command(idBinding, strCommand, tParams)
 end
 RFP[5001] = rfp_handler
