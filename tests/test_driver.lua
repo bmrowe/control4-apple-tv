@@ -1,4 +1,7 @@
 dofile("tests/compat_bit32.lua")
+if not pcall(require, "openssl") then
+  package.loaded.openssl = dofile("tests/openssl_ffi.lua") or nil
+end
 local Driver = dofile("driver.lua")
 
 Driver.Companion.record_history = true
@@ -969,7 +972,8 @@ function tests.ed25519_matches_rfc8032_signature_vector()
   with_ed25519_vector_sha512(function()
     local public_key = Driver.Ed25519Pure.public_key_from_private(ED25519_VECTOR_SEED)
     assert_eq(public_key, ED25519_VECTOR_PUBLIC, "public key")
-    local signature = Driver.Ed25519Pure.sign(ED25519_VECTOR_SEED, public_key, "")
+    local signature = Driver.Ed25519Pure.sign_expanded(
+      Driver.Ed25519Pure.expand_private_key(ED25519_VECTOR_SEED, public_key), "")
     assert_eq(signature, ED25519_VECTOR_SIGNATURE, "signature")
     assert_eq(Driver.Ed25519Pure.verify(public_key, signature, ""), true, "verify")
   end)
@@ -2001,7 +2005,7 @@ function tests.queued_command_reconnects_from_error_state_once()
     transport = { Write = function() end },
   })
   local connect_calls = 0
-  client.state = "ERROR: previous failure"
+  client.state = "ERROR"
   client.connect = function()
     connect_calls = connect_calls + 1
     client.connecting = true
@@ -2134,16 +2138,19 @@ function tests.companion_dispose_clears_heavy_state_and_callbacks()
   assert_eq(client.pair_setup, nil, "dispose clears pair setup")
 end
 
-function tests.companion_reconnect_state_code_ignores_detail_suffix()
-  local client = Driver.CompanionClient.new({})
-  client.state = "DISCONNECTED: network down"
-  assert_eq(client:state_code(), "DISCONNECTED", "disconnected state code")
-  assert_eq(client:needs_reconnect(), true, "disconnected detail reconnects")
-  client.state = "ERROR: failed"
-  assert_eq(client:state_code(), "ERROR", "error state code")
-  assert_eq(client:needs_reconnect(), true, "error detail reconnects")
-  client.state = "SESSION_ACTIVE"
+function tests.companion_state_detail_reaches_the_property_only()
+  local states = {}
+  local client = Driver.CompanionClient.new({
+    on_state = function(state, detail) states[#states + 1] = tostring(state) .. "|" .. tostring(detail) end,
+  })
+  client:set_state("DISCONNECTED", "network down")
+  assert_eq(client.state, "DISCONNECTED", "state has no detail in it")
+  assert_eq(client:needs_reconnect(), true, "disconnected reconnects")
+  client:set_state("ERROR", "failed")
+  assert_eq(client:needs_reconnect(), true, "error reconnects")
+  client:set_state("SESSION_ACTIVE")
   assert_eq(client:needs_reconnect(), false, "active session does not reconnect")
+  assert_eq(table.concat(states, ","), "DISCONNECTED|network down,ERROR|failed,SESSION_ACTIVE|nil", "callback")
 end
 
 function tests.queued_hid_commands_are_coalesced_while_connecting()
@@ -2309,6 +2316,7 @@ function tests.driver_destroy_closes_client_and_cancels_timers()
     ["AppleTV_verify_native_handoff_42"] = true,
     ["AppleTV_verify_handoff_42"] = true,
     ["AppleTV_native_driver_handoff_42"] = true,
+    ["AppleTV_reselect_passthrough_42"] = true,
   }
 
   Driver.C4Driver.destroy()
@@ -2318,7 +2326,7 @@ function tests.driver_destroy_closes_client_and_cancels_timers()
   assert_eq(Driver.Companion.client, nil, "destroy clears client")
   assert_eq(Driver.AirPlay.control_client, nil, "destroy clears AirPlay client")
   assert_eq(Driver.AirPlay.monitor_enabled, false, "destroy disables AirPlay monitor")
-  assert_contains(cancelled, "AppleTV_reselect_passthrough", "passthrough timer cancelled")
+  assert_contains(cancelled, "AppleTV_reselect_passthrough_42", "passthrough timer cancelled")
   assert_contains(cancelled, "AppleTV_companion_watchdog", "Companion watchdog timer cancelled")
   assert_contains(cancelled, "AppleTV_airplay_monitor_start", "AirPlay monitor start timer cancelled")
   assert_contains(cancelled, "AppleTV_airplay_monitor_retry", "AirPlay monitor retry timer cancelled")
@@ -2455,7 +2463,8 @@ function tests.companion_read_error_closes_transport()
   assert_eq(client.transport, nil, "transport cleared after receive error")
   assert_eq(client.connected, false, "client runtime state cleared")
   assert_eq(read_up_to_calls, 1, "read loop not rescheduled after receive error")
-  assert(client.state:match("^ERROR:"), "client state records receive error")
+  assert_eq(client.state, "ERROR", "client state records receive error")
+  assert(client.state_detail:find("boom", 1, true), "client keeps the error detail")
 
   C4 = old_c4
 end
@@ -3662,7 +3671,7 @@ function tests.native_handoff_survives_room_variable_lag()
   -- Nothing sent yet, and crucially the return-to-this-driver path must not
   -- have claimed the launch.
   assert_eq(#selections, 0, "no selection before the handoff timer fires")
-  assert_eq(scheduled["AppleTV_reselect_passthrough"], nil, "passthrough reselect not armed")
+  assert_eq(scheduled["AppleTV_reselect_passthrough_9102"], nil, "passthrough reselect not armed")
   assert(scheduled["AppleTV_native_driver_handoff_9102"], "native handoff armed despite no room match")
 
   Driver.C4MiniApps.room_sources[260] = 9102
@@ -5225,7 +5234,7 @@ function tests.room_power_scopes_airplay_monitor()
   Driver.AirPlay.credentials = { type = "HAP" }
   Driver.AirPlay.monitor_enabled = false
   Driver.AirPlay.control_client = nil
-  Driver.Companion.client = { state = "SESSION_ACTIVE" }
+  Driver.Companion.client = { state = "SESSION_ACTIVE", needs_reconnect = function() return false end }
 
   ReceivedFromProxy(5002, "ON", {})
 
@@ -5449,7 +5458,6 @@ function tests.ed25519_sign_and_verify_accept_good_and_reject_tampered()
     local seed, pub, msg, sig = B.from_hex(c[1]), B.from_hex(c[2]), c[3], B.from_hex(c[4])
     local label = "case " .. n .. ": "
     assert_eq(E.public_key_from_private(seed), pub, label .. "public key")
-    assert_eq(E.sign(seed, pub, msg), sig, label .. "sign")
     assert_eq(E.sign_expanded(E.expand_private_key(seed), msg), sig, label .. "sign_expanded")
     assert_eq(E.verify(pub, sig, msg), true, label .. "verify")
     assert_eq(E.verify(pub, flip(sig, 1), msg), false, label .. "tampered R")
@@ -5898,7 +5906,7 @@ function tests.ed25519_real_openssl_backend_is_native()
     for n, v in ipairs(cases) do
       local label = "case " .. n .. ": "
       assert_eq(B.hex(O._sign_ed25519(v.seed, v.msg, v.pub)), B.hex(v.sig), label .. "sign")
-      assert_eq(O._sign_ed25519(v.seed, v.msg), E.sign(v.seed, v.pub, v.msg), label .. "matches Lua")
+      assert_eq(O._sign_ed25519(v.seed, v.msg), E.sign_expanded(E.expand_private_key(v.seed, v.pub), v.msg), label .. "matches Lua")
       assert_eq(O._default_verify_ed25519(v.pub, v.sig, v.msg), true, label .. "verify")
       assert_eq(O._default_verify_ed25519(v.pub, flip_byte(v.sig, 1), v.msg), false, label .. "tampered R")
       assert_eq(O._default_verify_ed25519(v.pub, flip_byte(v.sig, 40), v.msg), false, label .. "tampered S")
@@ -5991,13 +5999,13 @@ end
 -- Swaps the pure-Lua curve entry points for ones that fail loudly.
 local function with_pure_curves_forbidden(fn)
   local X, E = Driver.X25519Pure, Driver.Ed25519Pure
-  local saved = { X.mul, E.public_key_from_private, E.sign, E.sign_expanded, E.verify }
+  local saved = { X.mul, E.public_key_from_private, E.sign_expanded, E.verify }
   local function forbidden(name) return function() error(name .. " should not run", 2) end end
   X.mul, E.public_key_from_private = forbidden("X25519Pure.mul"), forbidden("Ed25519Pure.public_key_from_private")
-  E.sign, E.sign_expanded, E.verify = forbidden("Ed25519Pure.sign"), forbidden("Ed25519Pure.sign_expanded"),
+  E.sign_expanded, E.verify = forbidden("Ed25519Pure.sign_expanded"),
     forbidden("Ed25519Pure.verify")
   local ok, err = pcall(fn)
-  X.mul, E.public_key_from_private, E.sign, E.sign_expanded, E.verify = saved[1], saved[2], saved[3], saved[4], saved[5]
+  X.mul, E.public_key_from_private, E.sign_expanded, E.verify = saved[1], saved[2], saved[3], saved[4]
   if not ok then error(err, 0) end
 end
 
@@ -6606,6 +6614,7 @@ function tests.msp_links_the_apple_tv_to_its_switch_once()
     assert_eq(#binds, 2, "links that exist are left alone")
     bound = {}
     C4.GetCapability = function() return nil end
+    Driver.C4Driver.MSP.forget_lookups()
     Driver.C4Driver.MSP.link_switch()
     assert_eq(#binds, 2, "the media_player build never binds")
   end)
@@ -6662,6 +6671,7 @@ end
 function tests.standard_builds_ignore_navigator_requests()
   with_msp_c4(function(env, sent)
     C4.GetCapability = function() return nil end
+    Driver.C4Driver.MSP.forget_lookups()
     Driver.C4Driver.handle_airplay_mrp_update({ title = "Pilot", playback_state = 1 })
     ReceivedFromProxy(5001, "GetQueue", { NAVID = "nav1", SEQ = "5" })
     assert_eq(#sent("SEND_EVENT"), 0, "no queue or dashboard")
@@ -6671,6 +6681,173 @@ function tests.standard_builds_ignore_navigator_requests()
     assert_eq(sent("UPDATE_MEDIA_INFO")[1].params.ROOMID, nil, "no per-room copies")
     assert_eq(#sent("PLAY"), 1, "media_player play state")
   end)
+end
+
+-- Each of these reproduces a bug found in the 2026-12-21 review.
+function tests.a_rejected_command_leaves_the_session_usable()
+  local writes = {}
+  local client = launch_test_client(writes)
+  local request = client:send_or_queue_opack("_hidC", { _hidC = 1, _hBtS = 1 }, 2)
+  client:handle_frame({ frame_type = Driver.CompanionFrame.E_OPACK,
+    payload = Driver.OPACK.encode({ _t = 3, _x = request._x, _em = "nope" }) })
+  assert_eq(client.state, "SESSION_ACTIVE", "state after a rejection")
+  client:send_or_queue_opack("_hidC", { _hidC = 2, _hBtS = 1 }, 2)
+  assert_eq(#writes, 2, "the next press is sent")
+  assert_eq(#client.pending_commands, 0, "and not queued")
+end
+
+function tests.a_rejected_startup_step_does_not_stall_startup()
+  local client = launch_test_client()
+  local advanced = 0
+  client.send_next_startup_step = function() advanced = advanced + 1 end
+  for _, start in ipairs({ "send_system_info", "start_touch", "start_text_input" }) do
+    local request = client[start](client) or { _x = Driver.Companion.tx }
+    client:handle_response({ _t = 3, _x = request._x, _em = "nope" })
+  end
+  assert_eq(advanced, 3, "each step moves on")
+
+  local request = client:start_session()
+  local ok, err = pcall(client.handle_response, client, { _t = 3, _x = request._x, _em = "nope" })
+  assert_eq(ok, false, "a refused session is an error, so the socket closes")
+  assert(tostring(err):find("_sessionStart rejected", 1, true), "names the step")
+end
+
+function tests.room_on_reconnects_after_any_kind_of_drop()
+  local Companion, C4Driver = Driver.Companion, Driver.C4Driver
+  local saved_client, saved_connect, saved_monitor = Companion.client, C4Driver.connect_companion,
+    C4Driver.ensure_airplay_monitor_for_room
+  local connects = 0
+  C4Driver.connect_companion = function() connects = connects + 1 end
+  C4Driver.ensure_airplay_monitor_for_room = function() end
+  local ok, err = pcall(function()
+    Companion.client = Driver.CompanionClient.new({})
+    for _, state in ipairs({ "DISCONNECTED", "ERROR" }) do
+      Companion.client:set_state(state, "reset by peer")
+      ReceivedFromProxy(5001, "ON", {})
+    end
+    assert_eq(connects, 2, "reconnects")
+    Companion.client:set_state("SESSION_ACTIVE")
+    ReceivedFromProxy(5001, "ON", {})
+    assert_eq(connects, 2, "leaves a live session alone")
+  end)
+  Companion.client, C4Driver.connect_companion, C4Driver.ensure_airplay_monitor_for_room =
+    saved_client, saved_connect, saved_monitor
+  if not ok then error(err, 0) end
+end
+
+function tests.two_rooms_launching_mini_apps_both_return()
+  local saved_timer, saved_sources = SetTimer, Driver.C4MiniApps.room_sources
+  local armed, rooms = {}, {}
+  SetTimer = function(name, _, callback) armed[name] = callback end
+  C4 = {
+    GetDeviceID = function() return 10 end,
+    GetBoundConsumerDevices = function() return { [201] = "proxy" } end,
+    SendToDevice = function(_, room) rooms[#rooms + 1] = room end,
+  }
+  Driver.C4MiniApps.room_sources = { [11] = 301, [12] = 302 }
+  Driver.C4MiniApps.reselect_passthrough_if_needed(301)
+  Driver.C4MiniApps.reselect_passthrough_if_needed(302)
+  for _, callback in pairs(armed) do callback() end
+  SetTimer, Driver.C4MiniApps.room_sources = saved_timer, saved_sources
+  Driver.C4MiniApps.active_handoff_timers = {}
+  table.sort(rooms)
+  assert_eq(table.concat(rooms, ","), "11,12", "rooms returned")
+end
+
+function tests.changing_the_address_moves_live_connections()
+  local Companion, AirPlay, C4Driver = Driver.Companion, Driver.AirPlay, Driver.C4Driver
+  local saved = { Companion.client, AirPlay.port, AirPlay.monitor_enabled, C4Driver.connect_companion,
+    C4Driver.schedule_airplay_monitor_start, C4Driver.properties_replayed }
+  local connects, monitors = 0, 0
+  C4Driver.connect_companion = function() connects = connects + 1 end
+  C4Driver.schedule_airplay_monitor_start = function() monitors = monitors + 1 end
+  Properties = {}
+  local ok, err = pcall(function()
+    Companion.client = Driver.CompanionClient.new({ host = "10.0.0.1", credentials = {} })
+    AirPlay.port, AirPlay.monitor_enabled = 7001, true
+    C4Driver.properties_replayed = false
+    OPC.Apple_TV_Address("10.0.0.2")
+    assert(Companion.client, "the replay at startup is ignored")
+    C4Driver.properties_replayed = true
+    OPC.Apple_TV_Address("10.0.0.1")
+    assert(Companion.client, "the same address is ignored")
+    OPC.Apple_TV_Address("10.0.0.2")
+    assert_eq(Companion.client, nil, "old client dropped")
+    assert_eq(AirPlay.port, nil, "old AirPlay port forgotten")
+    assert_eq(connects .. "," .. monitors, "1,1", "both connections restart")
+  end)
+  Companion.client, AirPlay.port, AirPlay.monitor_enabled = saved[1], saved[2], saved[3]
+  C4Driver.connect_companion, C4Driver.schedule_airplay_monitor_start = saved[4], saved[5]
+  C4Driver.properties_replayed = saved[6]
+  if not ok then error(err, 0) end
+end
+
+function tests.project_changes_refresh_the_room_list()
+  local C4Driver = Driver.C4Driver
+  local saved_timer, saved_events, saved_register = SetTimer, C4SystemEvents, Driver.C4MiniApps.register_rooms
+  local registered, armed, refreshed = {}, {}, 0
+  C4SystemEvents = { OnPIP = 6, OnItemAdded = 7, OnItemRemoved = 11 }
+  C4 = { RegisterSystemEvent = function(_, id) registered[#registered + 1] = id end }
+  Driver.C4MiniApps.register_rooms = function() refreshed = refreshed + 1 end
+  SetTimer = function(name, _, callback) armed[name] = callback end
+  local ok, err = pcall(function()
+    C4Driver.watch_project(true)
+    assert_eq(table.concat(registered, ","), "6,7,11", "registered events")
+    OnSystemEvent('<event name="OnItemAdded"/>')
+    OnSystemEvent('<event name="OnItemAdded"/>')
+    assert_eq(refreshed, 0, "waits for changes to settle")
+    armed[C4Driver.project_refresh_timer]()
+    assert_eq(refreshed, 1, "refreshes once")
+  end)
+  SetTimer, C4SystemEvents, Driver.C4MiniApps.register_rooms = saved_timer, saved_events, saved_register
+  if not ok then error(err, 0) end
+end
+
+function tests.a_queued_double_tap_stays_double()
+  local saved = Driver.Companion.client
+  local client = Driver.CompanionClient.new({})
+  client.connecting = true
+  Driver.Companion.client = client
+  Driver.Companion.button_action("HOME", "double")
+  Driver.Companion.button_action("HOME", "double")
+  Driver.Companion.client = saved
+  local states = {}
+  for _, item in ipairs(client.pending_commands) do states[#states + 1] = item.content._hBtS end
+  assert_eq(table.concat(states, ","), "1,2,1,2", "one double tap, however often it was pressed")
+end
+
+function tests.msp_updates_cost_the_same_in_any_size_of_project()
+  with_msp_c4(function(env, sent)
+    local lookups, consumers = 0, C4.GetBoundConsumerDevices
+    C4.GetBoundConsumerDevices = function(...) lookups = lookups + 1; return consumers(...) end
+    for room = 100, 199 do Driver.C4MiniApps.room_sources[room] = 999 end
+    Driver.C4Driver.handle_airplay_mrp_update({ app_bundle = "com.hulu.plus", title = "Pilot", playback_state = 1 })
+    assert(lookups <= 2, "proxy lookups: " .. lookups)
+    assert_eq(#sent("UPDATE_MEDIA_INFO"), 3, "one bar for the device and one per watching room")
+
+    env.proxy = {}
+    Driver.C4Driver.handle_airplay_mrp_update({ title = "Pilot", album = "Season 1", playback_state = 1 })
+    assert_eq(sent("UPDATE_MEDIA_INFO")[1].params.LINE3, "Season 1", "a late album is shown")
+
+    env.proxy = {}
+    ReceivedFromProxy(5001, "GetQueue", { NAVID = "nav1", ROOMID = "11", SEQ = "5" })
+    for _, event in ipairs(sent("SEND_EVENT")) do assert_eq(event.params.NAVID, "nav1", "only the asker") end
+    assert_eq(#sent("UPDATE_MEDIA_INFO"), 1, "only its room's bar")
+  end)
+end
+
+function tests.airplay_data_channel_accepts_large_frames_and_refuses_absurd_ones()
+  local client = Driver.AirPlayDataChannelClient.new({ output_key = "o", input_key = "i",
+    transport = { Write = function() end } })
+  client.session.decrypt = function(_, data) return data end
+  client.send_reply = function() end
+  local handled
+  client.handle_payload = function(_, _, _, payload) handled = #payload end
+  local frame = client:encode_message("sync", "comm", 1, string.rep("x", 100000))
+  for i = 1, #frame, 4096 do client:receive(frame:sub(i, i + 4095)) end
+  assert_eq(handled, 100000, "a frame over 64 KB arrives")
+  local ok = pcall(client.receive, client, Driver.Bytes.uint_be(0x10000000, 4) .. string.rep("\0", 28))
+  assert_eq(ok, false, "a frame over the limit is refused")
 end
 
 local names = {}
@@ -6686,14 +6863,14 @@ local failures = {}
 
 for _, name in ipairs(names) do
   local saved_c4, saved_properties, saved_debug = C4, Properties, DEBUGPRINT
+  Driver.C4Driver.MSP.forget_lookups()
   local ok, err = pcall(tests[name])
   C4, Properties, DEBUGPRINT = saved_c4, saved_properties, saved_debug
 
   if ok then
     passed = passed + 1
     print("ok - " .. name)
-  elseif not REAL_SHA512 and tostring(err):match("openssl") then
-    -- lua-openssl is absent locally; these paths are exercised on the controller.
+  elseif tostring(err):match("requires lua%-openssl") or (not REAL_SHA512 and tostring(err):match("openssl")) then
     skipped = skipped + 1
     print("skip - " .. name .. " (requires lua-openssl)")
   else
@@ -6705,6 +6882,12 @@ end
 
 print(string.format("\n%d passed, %d skipped, %d failed (of %d tests)",
   passed, skipped, #failures, #names))
+
+if skipped > 0 then
+  print("\nWARNING: " .. skipped .. " crypto tests did not run. " .. (REAL_SHA512
+    and "They need the real lua-openssl module, so only the controller covers them."
+    or "Run with luajit and OpenSSL installed (LIBCRYPTO=<path>) to cover most of them."))
+end
 
 if #failures > 0 then
   print("\nFAILURES:")

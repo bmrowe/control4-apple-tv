@@ -2,6 +2,26 @@
 <Items>
 	<Item type="file" name="driver.xml" c4zDir = ""/>
 	<Item type="file" name="driver.lua" c4zDir = ""/>
+	<Item type="file" name="apple_tv/shared.lua" c4zDir = "apple_tv"/>
+	<Item type="file" name="apple_tv/mdns.lua" c4zDir = "apple_tv"/>
+	<Item type="file" name="apple_tv/codecs.lua" c4zDir = "apple_tv"/>
+	<Item type="file" name="apple_tv/bplist.lua" c4zDir = "apple_tv"/>
+	<Item type="file" name="apple_tv/primitives.lua" c4zDir = "apple_tv"/>
+	<Item type="file" name="apple_tv/crypto.lua" c4zDir = "apple_tv"/>
+	<Item type="file" name="apple_tv/storage.lua" c4zDir = "apple_tv"/>
+	<Item type="file" name="apple_tv/protobuf.lua" c4zDir = "apple_tv"/>
+	<Item type="file" name="apple_tv/pairing.lua" c4zDir = "apple_tv"/>
+	<Item type="file" name="apple_tv/session.lua" c4zDir = "apple_tv"/>
+	<Item type="file" name="apple_tv/airplay.lua" c4zDir = "apple_tv"/>
+	<Item type="file" name="apple_tv/companion.lua" c4zDir = "apple_tv"/>
+	<Item type="file" name="apple_tv/companion_client.lua" c4zDir = "apple_tv"/>
+	<Item type="file" name="apple_tv/mini_apps.lua" c4zDir = "apple_tv"/>
+	<Item type="file" name="apple_tv/now_playing.lua" c4zDir = "apple_tv"/>
+	<Item type="file" name="apple_tv/voice.lua" c4zDir = "apple_tv"/>
+	<Item type="file" name="apple_tv/launch.lua" c4zDir = "apple_tv"/>
+	<Item type="file" name="apple_tv/airplay_monitor.lua" c4zDir = "apple_tv"/>
+	<Item type="file" name="apple_tv/buttons.lua" c4zDir = "apple_tv"/>
+	<Item type="file" name="apple_tv/connection.lua" c4zDir = "apple_tv"/>
 	<Item type="file" name="www/icons/device_sm.png" c4zDir = "www/icons"/>
 	<Item type="file" name="www/icons/device_lg.png" c4zDir = "www/icons"/>
 	<Item type="file" name="www/icons/apps_sm.png" c4zDir = "www/icons"/>
@@ -22,11 +42,6 @@
 	<Item type="file" name="www/icons/device/experience_120.png" c4zDir = "www/icons/device"/>
 	<Item type="file" name="www/icons/device/experience_130.png" c4zDir = "www/icons/device"/>
 	<Item type="file" name="www/icons/device/experience_140.png" c4zDir = "www/icons/device"/>
-	<Item type="file" name="www/icons/branding/experience_70.png" c4zDir = "www/icons/branding"/>
-	<Item type="file" name="www/icons/branding/experience_90.png" c4zDir = "www/icons/branding"/>
-	<Item type="file" name="www/icons/branding/experience_300.png" c4zDir = "www/icons/branding"/>
-	<Item type="file" name="www/icons/branding/experience_512.png" c4zDir = "www/icons/branding"/>
-	<Item type="file" name="www/icons/branding/experience_1024.png" c4zDir = "www/icons/branding"/>
 	<Item type="file" name="www/documentation.rtf" c4zDir = "www"/>
 	<Item type="file" name="drivers-common-public/global/lib.lua" c4zDir = "drivers-common-public/global"/>
 	<Item type="file" name="drivers-common-public/global/timer.lua" c4zDir = "drivers-common-public/global"/>

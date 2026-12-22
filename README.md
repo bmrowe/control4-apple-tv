@@ -12,7 +12,7 @@ cloud service needed.
 
 ## Two Builds
 
-Both are built from the same `driver.lua` and differ only in `driver.xml`.
+Both are built from the same Lua code and differ only in `driver.xml`.
 
 | File | Use it when |
 |---|---|
@@ -87,13 +87,15 @@ for the standard build's kind of device, so use the variables and events there.
 ## Development
 
 ```sh
-lua tests/test_driver.lua
+luajit tests/test_driver.lua
 python3 tools/package_driver.py
 ```
 
-The second command builds both `control4_apple_tv.c4z` and `appleTV.c4z`.
+The tests also run under plain `lua`, but skip more of the crypto. The second command builds both `control4_apple_tv.c4z` and `appleTV.c4z`.
 
-- `driver.lua`: the driver, including the Companion, AirPlay/MRP and crypto code
+- `driver.lua`: Control4 entry points: commands, properties, events and lifecycle
+- `apple_tv/`: the driver's modules, including the Companion, AirPlay/MRP and crypto code.
+  List a new one in `driver.c4zproj` or it won't be packaged
 - `driver.xml`: the standard build's package definition; the voice build's
   media service proxy, connections, push-to-talk and voice properties are added at packaging
 - `tests/`: local tests with a mocked Control4 runtime

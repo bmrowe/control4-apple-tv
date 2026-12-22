@@ -50,6 +50,7 @@ local credentials = Driver.Credentials.parse(table.concat({
 }, ":"))
 
 local fake_crypto = {
+  random_bytes = function(n) return string.rep("\1", n) end,
   generate_x25519_keypair = function()
     return {
       private_key = "private-key",
