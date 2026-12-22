@@ -213,7 +213,8 @@ for _, expected in ipairs({ "_interest", "_interest", "FetchAttentionState" }) d
   assert_eq(decode_encrypted_message(client.session, frame_type, payload)._i, expected, "startup " .. expected)
 end
 
-client:launch_app("com.netflix.Netflix")
+client:send_or_queue_opack(
+    "_launchApp", { _bundleID = "com.netflix.Netflix" }, 2)
 frame_type, payload = read_frame(accepted)
 local launch = decode_encrypted_message(client.session, frame_type, payload)
 assert_eq(launch._i, "_launchApp", "launch identifier")

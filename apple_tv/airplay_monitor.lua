@@ -160,7 +160,8 @@ function C4Driver.start_airplay_monitor(reason)
     return nil, "Apple TV Address is required"
   end
 
-  local credentials = AirPlay.credentials or (Driver.state and Driver.state.airplay_credentials and Credentials.parse(Driver.state.airplay_credentials))
+  local saved = Driver.state and Driver.state.airplay_credentials
+  local credentials = AirPlay.credentials or (saved and Credentials.parse(saved))
   if not credentials or credentials.type ~= "HAP" then
     Log.debug("AirPlay monitor skipped: AirPlay HAP credentials are not available")
     return nil, "AirPlay HAP credentials are required"

@@ -598,8 +598,9 @@ end
 function AirPlayControlClient:open_data_channel()
   assert(self.data_port, "AirPlay data port is required")
   assert(self.data_seed, "AirPlay data seed is required")
-  local output_key = self:derive_channel_key("DataStream-Salt" .. tostring(self.data_seed), "DataStream-Output-Encryption-Key")
-  local input_key = self:derive_channel_key("DataStream-Salt" .. tostring(self.data_seed), "DataStream-Input-Encryption-Key")
+  local salt = "DataStream-Salt" .. tostring(self.data_seed)
+  local output_key = self:derive_channel_key(salt, "DataStream-Output-Encryption-Key")
+  local input_key = self:derive_channel_key(salt, "DataStream-Input-Encryption-Key")
   self.data_channel = AirPlayDataChannelClient.new({
     host = self.host,
     port = self.data_port,
@@ -776,7 +777,8 @@ function AirPlayControlClient:handle_plain_response(response)
     Log.debug("AirPlay control Pair-Verify M2 response: code=" .. tostring(response.status) ..
       " body_len=" .. tostring(#response.body) ..
       " body_head=" .. Bytes.hex(response.body:sub(1, 32)))
-    assert(response.status >= 200 and response.status < 300, "AirPlay Pair-Verify M2 HTTP " .. tostring(response.status))
+    assert(response.status >= 200 and response.status < 300,
+      "AirPlay Pair-Verify M2 HTTP " .. tostring(response.status))
     local next_body, keys = self.verifier:finish_hap(response.body)
     self.pending_control_keys = keys
     self:set_state("PAIR_VERIFY_M3")
@@ -792,8 +794,10 @@ function AirPlayControlClient:handle_plain_response(response)
     Log.debug("AirPlay control Pair-Verify M4 response: code=" .. tostring(response.status) ..
       " body_len=" .. tostring(#response.body) ..
       " body_head=" .. Bytes.hex(response.body:sub(1, 32)))
-    assert(response.status >= 200 and response.status < 300, "AirPlay Pair-Verify M4 HTTP " .. tostring(response.status))
-    self.session = HAPSession.new(self.pending_control_keys.output_key, self.pending_control_keys.input_key, self.crypto)
+    assert(response.status >= 200 and response.status < 300,
+      "AirPlay Pair-Verify M4 HTTP " .. tostring(response.status))
+    local keys = self.pending_control_keys
+    self.session = HAPSession.new(keys.output_key, keys.input_key, self.crypto)
     if self.probe == "tunnel_setup" then
       self:set_state("RTSP_EVENT_SETUP")
       self:send_rtsp("SETUP", self:build_event_setup_plist())

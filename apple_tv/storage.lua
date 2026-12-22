@@ -48,7 +48,8 @@ function Credentials.parse(detail_string)
     client_id = Bytes.from_hex(parts[4]),
   }
 
-  assert(credentials.ltpk ~= "" and credentials.ltsk ~= "" and credentials.atv_id ~= "" and credentials.client_id ~= "", "invalid HAP credentials")
+  assert(credentials.ltpk ~= "" and credentials.ltsk ~= ""
+    and credentials.atv_id ~= "" and credentials.client_id ~= "", "invalid HAP credentials")
   credentials.type = "HAP"
   return credentials
 end

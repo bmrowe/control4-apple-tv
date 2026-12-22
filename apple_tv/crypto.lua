@@ -79,7 +79,8 @@ function Crypto.generate_x25519_keypair()
 end
 
 function Crypto.pair_verify_response(credentials, private_key, public_key, server_public_key, encrypted_data)
-  return crypto_method(Crypto, "pair_verify_response")(credentials, private_key, public_key, server_public_key, encrypted_data)
+  return crypto_method(Crypto, "pair_verify_response")(
+    credentials, private_key, public_key, server_public_key, encrypted_data)
 end
 
 function Crypto.encrypt(output_key, plaintext, aad, nonce)
@@ -520,13 +521,15 @@ function OpenSSLCrypto.pair_verify_response(credentials, private_key, public_key
       credentials.controller_ltpk = expanded.public_key
     end
   end
-  local controller_signature = OpenSSLCrypto._sign_ed25519(credentials.ltsk, controller_info, credentials.controller_ltpk)
+  local controller_signature = OpenSSLCrypto._sign_ed25519(
+    credentials.ltsk, controller_info, credentials.controller_ltpk)
   local response_tlv = TLV8.encode_ordered({
     { 1, credentials.client_id },
     { 10, controller_signature },
   })
 
-  local encrypted_response = OpenSSLCrypto._chacha20_poly1305_encrypt(session_key, OpenSSLCrypto._hap_nonce("PV-Msg03"), response_tlv)
+  local encrypted_response = OpenSSLCrypto._chacha20_poly1305_encrypt(
+    session_key, OpenSSLCrypto._hap_nonce("PV-Msg03"), response_tlv)
   return encrypted_response, shared_secret
 end
 

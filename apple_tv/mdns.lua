@@ -180,10 +180,6 @@ function MDNS.parse_service_info(data, service_name)
   return parse_ok and info or nil
 end
 
-function MDNS.parse_companion_port(data)
-  return MDNS.parse_service_port(data, MDNS.SERVICE)
-end
-
 function MDNS.cached_port(host)
   return MDNS.last_port_by_host[host] or MDNS.DEFAULT_COMPANION_PORT
 end

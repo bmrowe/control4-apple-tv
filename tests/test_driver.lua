@@ -395,7 +395,7 @@ function tests.mdns_parses_companion_srv_port()
     dns_name(instance), u16be(33), u16be(1), u32be(120), u16be(#srv_rdata), srv_rdata,
   })
 
-  assert_eq(Driver.MDNS.parse_companion_port(response), 49222, "companion SRV port")
+  assert_eq(Driver.MDNS.parse_service_port(response, Driver.MDNS.SERVICE), 49222, "companion SRV port")
 end
 
 function tests.mdns_parses_mrp_srv_port()
@@ -412,7 +412,7 @@ function tests.mdns_parses_mrp_srv_port()
   })
 
   assert_eq(Driver.MDNS.parse_service_port(response, service), 49154, "mrp SRV port")
-  assert_eq(Driver.MDNS.parse_companion_port(response), nil, "mrp response is not companion port")
+  assert_eq(Driver.MDNS.parse_service_port(response, Driver.MDNS.SERVICE), nil, "mrp response is not companion port")
 end
 
 function tests.mdns_parses_airplay_srv_and_txt()
@@ -1141,75 +1141,76 @@ function tests.companion_client_pair_verify_enables_encrypted_session()
   local ack_payload = Driver.OPACK.encode(Driver.OPACK.dict({
     { "_pd", Driver.OPACK.bytes(Driver.TLV8.encode_ordered({ { 6, string.char(0x04) } })) },
   }))
-	  client:receive(Driver.CompanionFrame.encode(Driver.CompanionFrame.PV_NEXT, ack_payload))
-	
-	  assert_eq(states[4], "READY", "ready state")
-	  assert(client.session ~= nil, "session enabled")
-	  assert_eq(Driver.Companion.client, nil, "standalone client does not set global client")
-	
-	  local second = Driver.CompanionFrame.try_decode(writes[2])
-	  local tlv = Driver.PairVerify.decode_pairing_data(second.payload)
+  client:receive(Driver.CompanionFrame.encode(Driver.CompanionFrame.PV_NEXT, ack_payload))
+
+  assert_eq(states[4], "READY", "ready state")
+  assert(client.session ~= nil, "session enabled")
+  assert_eq(Driver.Companion.client, nil, "standalone client does not set global client")
+
+  local second = Driver.CompanionFrame.try_decode(writes[2])
+  local tlv = Driver.PairVerify.decode_pairing_data(second.payload)
   assert_eq(tlv[6], string.char(0x03), "pair verify next seq")
   assert_eq(tlv[5], encrypted_response, "pair verify next encrypted")
 
-	  local decoded_system_info = client.session:try_decode(writes[3])
-	  local system_info_msg = Driver.OPACK.decode(decoded_system_info.payload)
-	  assert_table_has(system_info_msg, "_i", "_systemInfo")
-	  client:start_companion_services()
-	  assert_eq(writes[4], nil, "startup sequence does not re-enter while system info is pending")
+  local decoded_system_info = client.session:try_decode(writes[3])
+  local system_info_msg = Driver.OPACK.decode(decoded_system_info.payload)
+  assert_table_has(system_info_msg, "_i", "_systemInfo")
+  client:start_companion_services()
+  assert_eq(writes[4], nil, "startup sequence does not re-enter while system info is pending")
 
-	  client:receive(client.session:encode_frame(Driver.CompanionFrame.E_OPACK, Driver.OPACK.encode(Driver.OPACK.dict({
-	    { "_t", 3 },
-	    { "_c", Driver.OPACK.dict({}) },
-	    { "_x", system_info_msg._x },
-	  }))))
-	
-	  local decoded_touch_start = client.session:try_decode(writes[4])
-	  local touch_start_msg = Driver.OPACK.decode(decoded_touch_start.payload)
-	  assert_table_has(touch_start_msg, "_i", "_touchStart")
+  client:receive(client.session:encode_frame(Driver.CompanionFrame.E_OPACK, Driver.OPACK.encode(Driver.OPACK.dict({
+    { "_t", 3 },
+    { "_c", Driver.OPACK.dict({}) },
+    { "_x", system_info_msg._x },
+  }))))
 
-	  client:receive(client.session:encode_frame(Driver.CompanionFrame.E_OPACK, Driver.OPACK.encode(Driver.OPACK.dict({
-	    { "_t", 3 },
-	    { "_c", Driver.OPACK.dict({}) },
-	    { "_x", touch_start_msg._x },
-	  }))))
-	
-	  local decoded_start_frame = client.session:try_decode(writes[5])
-	  local start_msg = Driver.OPACK.decode(decoded_start_frame.payload)
-	  assert_table_has(start_msg, "_i", "_sessionStart")
-	  assert_table_has(start_msg._c, "_srvT", "com.apple.tvremoteservices")
-	  assert_eq(start_msg._c._sid, client.session_local_sid, "session start sid matches local sid")
-	  assert_eq(states[5], "SESSION_STARTING", "session starting state")
-	  assert_eq(client.session_local_sid, 0x12345678, "local sid from crypto random")
+  local decoded_touch_start = client.session:try_decode(writes[4])
+  local touch_start_msg = Driver.OPACK.decode(decoded_touch_start.payload)
+  assert_table_has(touch_start_msg, "_i", "_touchStart")
 
-	  client:receive(client.session:encode_frame(Driver.CompanionFrame.E_OPACK, Driver.OPACK.encode(Driver.OPACK.dict({
-	    { "_t", 3 },
-	    { "_c", Driver.OPACK.dict({ { "_sid", 0x87654321 } }) },
-	    { "_x", start_msg._x },
-	  }))))
-	  local tv_rc_frame = client.session:try_decode(writes[6])
-	  local tv_rc_msg = Driver.OPACK.decode(tv_rc_frame.payload)
-	  assert_table_has(tv_rc_msg, "_i", "TVRCSessionStart")
-	  assert_table_has(tv_rc_msg._c, "ProtocolVersionKey", "1.2")
+  client:receive(client.session:encode_frame(Driver.CompanionFrame.E_OPACK, Driver.OPACK.encode(Driver.OPACK.dict({
+    { "_t", 3 },
+    { "_c", Driver.OPACK.dict({}) },
+    { "_x", touch_start_msg._x },
+  }))))
 
-	  client:receive(client.session:encode_frame(Driver.CompanionFrame.E_OPACK, Driver.OPACK.encode(Driver.OPACK.dict({
-	    { "_t", 3 },
-	    { "_c", Driver.OPACK.dict({}) },
-	    { "_x", tv_rc_msg._x },
-	  }))))
+  local decoded_start_frame = client.session:try_decode(writes[5])
+  local start_msg = Driver.OPACK.decode(decoded_start_frame.payload)
+  assert_table_has(start_msg, "_i", "_sessionStart")
+  assert_table_has(start_msg._c, "_srvT", "com.apple.tvremoteservices")
+  assert_eq(start_msg._c._sid, client.session_local_sid, "session start sid matches local sid")
+  assert_eq(states[5], "SESSION_STARTING", "session starting state")
+  assert_eq(client.session_local_sid, 0x12345678, "local sid from crypto random")
 
-	  local ti_start_frame = client.session:try_decode(writes[7])
-	  local ti_start_msg = Driver.OPACK.decode(ti_start_frame.payload)
-	  assert_table_has(ti_start_msg, "_i", "_tiStart")
+  client:receive(client.session:encode_frame(Driver.CompanionFrame.E_OPACK, Driver.OPACK.encode(Driver.OPACK.dict({
+    { "_t", 3 },
+    { "_c", Driver.OPACK.dict({ { "_sid", 0x87654321 } }) },
+    { "_x", start_msg._x },
+  }))))
+  local tv_rc_frame = client.session:try_decode(writes[6])
+  local tv_rc_msg = Driver.OPACK.decode(tv_rc_frame.payload)
+  assert_table_has(tv_rc_msg, "_i", "TVRCSessionStart")
+  assert_table_has(tv_rc_msg._c, "ProtocolVersionKey", "1.2")
 
-	  client:receive(client.session:encode_frame(Driver.CompanionFrame.E_OPACK, Driver.OPACK.encode(Driver.OPACK.dict({
-	    { "_t", 3 },
-	    { "_c", Driver.OPACK.dict({}) },
-	    { "_x", ti_start_msg._x },
-	  }))))
-	
-	  local launch_request, launch_frame = client:launch_app("com.netflix.Netflix")
-	  assert_table_has(launch_request, "_i", "_launchApp")
+  client:receive(client.session:encode_frame(Driver.CompanionFrame.E_OPACK, Driver.OPACK.encode(Driver.OPACK.dict({
+    { "_t", 3 },
+    { "_c", Driver.OPACK.dict({}) },
+    { "_x", tv_rc_msg._x },
+  }))))
+
+  local ti_start_frame = client.session:try_decode(writes[7])
+  local ti_start_msg = Driver.OPACK.decode(ti_start_frame.payload)
+  assert_table_has(ti_start_msg, "_i", "_tiStart")
+
+  client:receive(client.session:encode_frame(Driver.CompanionFrame.E_OPACK, Driver.OPACK.encode(Driver.OPACK.dict({
+    { "_t", 3 },
+    { "_c", Driver.OPACK.dict({}) },
+    { "_x", ti_start_msg._x },
+  }))))
+
+  local launch_request, launch_frame = client:send_or_queue_opack(
+    "_launchApp", { _bundleID = "com.netflix.Netflix" }, 2)
+  assert_table_has(launch_request, "_i", "_launchApp")
   assert_eq(launch_frame:byte(1), Driver.CompanionFrame.E_OPACK, "encrypted launch frame type")
   assert_eq(#launch_frame, #Driver.Companion.encode_request_payload(launch_request) + 20, "encrypted launch frame length")
   local decoded_launch = client.session:try_decode(launch_frame)
@@ -1989,7 +1990,7 @@ function tests.queued_command_does_not_reenter_connect_while_connecting()
     connect_calls = connect_calls + 1
   end
 
-  client:fetch_apps()
+  client:send_or_queue_opack("FetchLaunchableApplicationsEvent", {}, 2)
   assert_eq(connect_calls, 0, "queued command did not re-enter connect")
   assert_eq(#client.pending_commands, 1, "command queued for session active")
 end
@@ -2011,8 +2012,9 @@ function tests.queued_command_reconnects_from_error_state_once()
     client.connecting = true
   end
 
-  client:fetch_apps()
-  client:launch_app("com.netflix.Netflix")
+  client:send_or_queue_opack("FetchLaunchableApplicationsEvent", {}, 2)
+  client:send_or_queue_opack(
+    "_launchApp", { _bundleID = "com.netflix.Netflix" }, 2)
   assert_eq(connect_calls, 1, "queued commands reconnect from error once")
   assert_eq(#client.pending_commands, 2, "commands queued while reconnecting")
 end
@@ -2231,7 +2233,7 @@ function tests.companion_pending_responses_expire_by_ttl()
   client.session = Driver.CompanionSession.new("out", "in", client.crypto)
   client.state = "SESSION_ACTIVE"
 
-  local request = client:fetch_apps()
+  local request = client:send_or_queue_opack("FetchLaunchableApplicationsEvent", {}, 2)
   assert(client.pending_responses[request._x] ~= nil, "pending response stored")
   now = 5999
   client:cleanup_pending_responses()
@@ -2262,7 +2264,7 @@ function tests.active_session_command_reuses_connection()
   client.session = Driver.CompanionSession.new("out", "in", client.crypto)
   client.state = "SESSION_ACTIVE"
 
-  client:fetch_apps()
+  client:send_or_queue_opack("FetchLaunchableApplicationsEvent", {}, 2)
   assert_eq(connect_calls, 0, "active session command does not reconnect")
   assert_eq(#client.pending_commands, 0, "active command is not queued")
   assert_eq(#writes, 1, "active command writes immediately")
@@ -2651,10 +2653,10 @@ function tests.mini_app_launch_from_registered_binding()
   Driver.C4MiniApps.last_launch_id = nil
   Driver.C4MiniApps.last_launch_at_ms = nil
   Driver.Companion.sent_messages = {}
-  Driver.C4MiniApps.register_binding(3101, {
+  Driver.C4MiniApps.bindings[3101] = {
     name = "Netflix",
     service_id = "com.netflix.Netflix",
-  })
+  }
 
   ReceivedFromProxy(3101, "SELECT", {})
 
@@ -3264,10 +3266,10 @@ function tests.mini_app_launch_resolves_mlb_tv_after_app_store_rename()
     { name = "MLB", identifier = "com.mlb.AtBat" },
     { name = "TV", identifier = "com.apple.TVWatchList" },
   }
-  Driver.C4MiniApps.register_binding(3101, {
+  Driver.C4MiniApps.bindings[3101] = {
     name = "MLB TV",
     service_id = "MLB TV",
-  })
+  }
 
   ReceivedFromProxy(3101, "SELECT", {})
 
@@ -3291,10 +3293,10 @@ function tests.mini_app_launch_resolves_friendly_name_from_dynamic_app_list()
   Driver.Companion.app_list_rows = {
     { name = "HBO Max", identifier = "com.wbd.stream" },
   }
-  Driver.C4MiniApps.register_binding(3101, {
+  Driver.C4MiniApps.bindings[3101] = {
     name = "Max",
     service_id = "Max",
-  })
+  }
 
   ReceivedFromProxy(3101, "SELECT", {})
 
@@ -3311,10 +3313,10 @@ function tests.mini_app_launch_resolves_predefined_alias()
   Driver.Companion.sent_messages = {}
   Driver.Companion.app_list = {}
   Driver.Companion.app_list_rows = {}
-  Driver.C4MiniApps.register_binding(3101, {
+  Driver.C4MiniApps.bindings[3101] = {
     name = "Peacock TV",
     service_id = "Peacock TV",
-  })
+  }
 
   ReceivedFromProxy(3101, "SELECT", {})
 
@@ -3827,10 +3829,10 @@ function tests.direct_mini_app_binding_hands_off_to_native_driver()
   Driver.C4MiniApps.last_launch_id = nil
   Driver.C4MiniApps.last_launch_at_ms = nil
   Driver.Companion.sent_messages = {}
-  Driver.C4MiniApps.register_binding(3101, {
+  Driver.C4MiniApps.bindings[3101] = {
     name = "Netflix",
     service_id = "com.netflix.Netflix",
-  })
+  }
   C4 = {
     GetDeviceID = function()
       return 42
@@ -4087,63 +4089,63 @@ function tests.session_start_response_advances_to_session_active()
   local ack_payload = Driver.OPACK.encode(Driver.OPACK.dict({
     { "_pd", Driver.OPACK.bytes(Driver.TLV8.encode_ordered({ { 6, string.char(0x04) } })) },
   }))
-	  client:receive(Driver.CompanionFrame.encode(Driver.CompanionFrame.PV_NEXT, ack_payload))
-	  local system_info_frame = client.session:try_decode(writes[3])
-	  local system_info = Driver.OPACK.decode(system_info_frame.payload)
-	  assert_table_has(system_info, "_i", "_systemInfo")
-	  client:receive(client.session:encode_frame(Driver.CompanionFrame.E_OPACK, Driver.OPACK.encode(Driver.OPACK.dict({
-	    { "_t", 3 },
-	    { "_c", Driver.OPACK.dict({}) },
-	    { "_x", system_info._x },
-	  }))))
-	  local touch_start_frame = client.session:try_decode(writes[4])
-	  local touch_start = Driver.OPACK.decode(touch_start_frame.payload)
-	  assert_table_has(touch_start, "_i", "_touchStart")
-	  client:receive(client.session:encode_frame(Driver.CompanionFrame.E_OPACK, Driver.OPACK.encode(Driver.OPACK.dict({
-	    { "_t", 3 },
-	    { "_c", Driver.OPACK.dict({}) },
-	    { "_x", touch_start._x },
-	  }))))
-	  assert_eq(states[5], "SESSION_STARTING", "session starting after sequential startup responses")
-	
-	  -- Simulate _sessionStart response from Apple TV (_t=3 is Response)
-	  local remote_sid = 0xABCD1234
+  client:receive(Driver.CompanionFrame.encode(Driver.CompanionFrame.PV_NEXT, ack_payload))
+  local system_info_frame = client.session:try_decode(writes[3])
+  local system_info = Driver.OPACK.decode(system_info_frame.payload)
+  assert_table_has(system_info, "_i", "_systemInfo")
+  client:receive(client.session:encode_frame(Driver.CompanionFrame.E_OPACK, Driver.OPACK.encode(Driver.OPACK.dict({
+    { "_t", 3 },
+    { "_c", Driver.OPACK.dict({}) },
+    { "_x", system_info._x },
+  }))))
+  local touch_start_frame = client.session:try_decode(writes[4])
+  local touch_start = Driver.OPACK.decode(touch_start_frame.payload)
+  assert_table_has(touch_start, "_i", "_touchStart")
+  client:receive(client.session:encode_frame(Driver.CompanionFrame.E_OPACK, Driver.OPACK.encode(Driver.OPACK.dict({
+    { "_t", 3 },
+    { "_c", Driver.OPACK.dict({}) },
+    { "_x", touch_start._x },
+  }))))
+  assert_eq(states[5], "SESSION_STARTING", "session starting after sequential startup responses")
+
+  -- Simulate _sessionStart response from Apple TV (_t=3 is Response)
+  local remote_sid = 0xABCD1234
   local session_response = Driver.OPACK.encode(Driver.OPACK.dict({
     { "_t", 3 },
     { "_c", Driver.OPACK.dict({ { "_sid", remote_sid } }) },
     { "_x", client.session_start_xid },
   }))
   local response_frame = client.session:encode_frame(Driver.CompanionFrame.E_OPACK, session_response)
-	  client:receive(response_frame)
-	
-	  assert_eq(states[6], "SESSION_ACTIVE", "session active after _sessionStart response")
-	  assert_eq(client.session_remote_sid, remote_sid, "remote sid stored")
-	
-	  local tv_rc_frame = client.session:try_decode(writes[#writes])
-	  local tv_rc_start = Driver.OPACK.decode(tv_rc_frame.payload)
-	  assert_table_has(tv_rc_start, "_i", "TVRCSessionStart")
-	  assert_table_has(tv_rc_start._c, "ProtocolVersionKey", "1.2")
+  client:receive(response_frame)
 
-	  client:receive(client.session:encode_frame(Driver.CompanionFrame.E_OPACK, Driver.OPACK.encode(Driver.OPACK.dict({
-	    { "_t", 3 },
-	    { "_c", Driver.OPACK.dict({}) },
-	    { "_x", tv_rc_start._x },
-	  }))))
+  assert_eq(states[6], "SESSION_ACTIVE", "session active after _sessionStart response")
+  assert_eq(client.session_remote_sid, remote_sid, "remote sid stored")
 
-	  local ti_start_frame = client.session:try_decode(writes[#writes])
-	  local ti_start = Driver.OPACK.decode(ti_start_frame.payload)
-	  assert_table_has(ti_start, "_i", "_tiStart")
+  local tv_rc_frame = client.session:try_decode(writes[#writes])
+  local tv_rc_start = Driver.OPACK.decode(tv_rc_frame.payload)
+  assert_table_has(tv_rc_start, "_i", "TVRCSessionStart")
+  assert_table_has(tv_rc_start._c, "ProtocolVersionKey", "1.2")
 
-	  client:receive(client.session:encode_frame(Driver.CompanionFrame.E_OPACK, Driver.OPACK.encode(Driver.OPACK.dict({
-	    { "_t", 3 },
-	    { "_c", Driver.OPACK.dict({}) },
-	    { "_x", ti_start._x },
-	  }))))
-	
-	  local identifiers = {}
-	  for i = #writes - 3, #writes do
-	    identifiers[#identifiers + 1] = Driver.OPACK.decode(client.session:try_decode(writes[i]).payload)
-	  end
+  client:receive(client.session:encode_frame(Driver.CompanionFrame.E_OPACK, Driver.OPACK.encode(Driver.OPACK.dict({
+    { "_t", 3 },
+    { "_c", Driver.OPACK.dict({}) },
+    { "_x", tv_rc_start._x },
+  }))))
+
+  local ti_start_frame = client.session:try_decode(writes[#writes])
+  local ti_start = Driver.OPACK.decode(ti_start_frame.payload)
+  assert_table_has(ti_start, "_i", "_tiStart")
+
+  client:receive(client.session:encode_frame(Driver.CompanionFrame.E_OPACK, Driver.OPACK.encode(Driver.OPACK.dict({
+    { "_t", 3 },
+    { "_c", Driver.OPACK.dict({}) },
+    { "_x", ti_start._x },
+  }))))
+
+  local identifiers = {}
+  for i = #writes - 3, #writes do
+    identifiers[#identifiers + 1] = Driver.OPACK.decode(client.session:try_decode(writes[i]).payload)
+  end
   assert_table_has(identifiers[1], "_i", "_interest")
   assert_eq(identifiers[1]._t, 1, "interest is event message")
   assert_eq(identifiers[1]._c._regEvents[1], "_iMC", "media control events")
@@ -4229,36 +4231,36 @@ function tests.session_stop_sent_on_close()
   }))
   client:receive(Driver.CompanionFrame.encode(Driver.CompanionFrame.PV_NEXT, ack_payload))
 
-	  -- Set remote_sid so _sessionStop is triggered on close
-	  client.session_remote_sid = 0xDEADBEEF
-	  client.session_local_sid = client.session_local_sid or 0x12345678
+  -- Set remote_sid so _sessionStop is triggered on close
+  client.session_remote_sid = 0xDEADBEEF
+  client.session_local_sid = client.session_local_sid or 0x12345678
 
   local local_sid = client.session_local_sid
   local cleanup_session = client.session
-	  local writes_before_close = #writes
-	  client:close()
-	  assert(#writes > writes_before_close, "_sessionStop was written before close")
+  local writes_before_close = #writes
+  client:close()
+  assert(#writes > writes_before_close, "_sessionStop was written before close")
   assert_eq(client.session, nil, "session cleared after close")
   assert_eq(next(client.pending_responses), nil, "pending responses cleared after close")
   assert_eq(#client.pending_commands, 0, "pending commands cleared after close")
-	  local stop_msg, stop_frame
-	  local saw_interest, saw_touch_stop, saw_ti_stop = false, false, false
-	  for i = writes_before_close + 1, #writes do
-	    local decoded = cleanup_session:try_decode(writes[i])
-	    local msg = Driver.OPACK.decode(decoded.payload)
-	    if msg._i == "_interest" then saw_interest = true end
-	    if msg._i == "_touchStop" then saw_touch_stop = true end
-	    if msg._i == "_tiStop" then saw_ti_stop = true end
-	    if msg._i == "_sessionStop" then
-	      stop_msg = msg
-	      stop_frame = decoded
-	    end
-	  end
-	  assert(saw_interest, "_interest deregistration was written before close")
-	  assert(saw_touch_stop, "_touchStop was written before close")
-	  assert(saw_ti_stop, "_tiStop was written before close")
-	  assert(stop_msg, "_sessionStop was written before close")
-	  -- Verify the _sid was encoded as a 64-bit int (0x33 tag) by checking the raw payload bytes.
+  local stop_msg, stop_frame
+  local saw_interest, saw_touch_stop, saw_ti_stop = false, false, false
+  for i = writes_before_close + 1, #writes do
+    local decoded = cleanup_session:try_decode(writes[i])
+    local msg = Driver.OPACK.decode(decoded.payload)
+    if msg._i == "_interest" then saw_interest = true end
+    if msg._i == "_touchStop" then saw_touch_stop = true end
+    if msg._i == "_tiStop" then saw_ti_stop = true end
+    if msg._i == "_sessionStop" then
+      stop_msg = msg
+      stop_frame = decoded
+    end
+  end
+  assert(saw_interest, "_interest deregistration was written before close")
+  assert(saw_touch_stop, "_touchStop was written before close")
+  assert(saw_ti_stop, "_tiStop was written before close")
+  assert(stop_msg, "_sessionStop was written before close")
+  -- Verify the _sid was encoded as a 64-bit int (0x33 tag) by checking the raw payload bytes.
   -- OPACK.decode returns a number for 0x33, not the int64 table; check encoded bytes directly.
   local payload = stop_frame.payload
   assert(payload:find("\x33", 1, true) ~= nil, "_sessionStop payload contains 0x33 int64 tag")
@@ -4986,7 +4988,7 @@ function tests.response_matching_adds_identifier_for_app_list()
   })
   client.session = Driver.CompanionSession.new("out", "in", client.crypto)
   client.state = "SESSION_ACTIVE"
-  local request = client:fetch_apps()
+  local request = client:send_or_queue_opack("FetchLaunchableApplicationsEvent", {}, 2)
   local response_payload = Driver.OPACK.encode(Driver.OPACK.dict({
     { "_t", 3 },
     { "_c", Driver.OPACK.dict({ { "com.netflix.Netflix", "Netflix" } }) },

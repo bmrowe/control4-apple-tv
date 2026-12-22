@@ -95,7 +95,8 @@ end
 
 function PairVerify.decode_pairing_data(payload, context)
   local message = OPACK.decode(payload)
-  assert(type(message) == "table" and message._pd and message._pd.__opack_type == "bytes", "no pairing data in Companion auth message")
+  assert(type(message) == "table" and message._pd and message._pd.__opack_type == "bytes",
+    "no pairing data in Companion auth message")
   local ok, tlv_or_err = pcall(TLV8.decode, message._pd.data)
   if not ok then
     Log.error("Pair-Verify pairing data TLV decode failed: len=" .. tostring(#message._pd.data) ..

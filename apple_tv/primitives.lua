@@ -73,14 +73,6 @@ local function _u32_le_bytes(v)
   return _char(v % 256, _floor(v / 256) % 256, _floor(v / 65536) % 256, _floor(v / 16777216))
 end
 
-function ChaCha20Poly1305Pure.block(key, counter, nonce)
-  assert(#key == 32 and #nonce == 12, "ChaCha20 key/nonce length invalid")
-  local ks, out = {}, {}
-  _chacha_block(ks, _le32_words(key, 8), counter % _U32, _le32_words(nonce, 3))
-  for i = 0, 15 do out[i + 1] = _u32_le_bytes(ks[i]) end
-  return table.concat(out)
-end
-
 function ChaCha20Poly1305Pure.chacha20_xor(key, nonce, initial_counter, data)
   assert(#key == 32 and #nonce == 12, "ChaCha20 key/nonce length invalid")
   local k, nw, ks, out = _le32_words(key, 8), _le32_words(nonce, 3), {}, {}

@@ -138,7 +138,8 @@ function Companion.encode_opack_request(identifier, content, message_type)
   local request = Companion.build_request(identifier, content, message_type)
   local payload = Companion.encode_request_payload(request)
   local session = Companion.client and Companion.client.session
-  local frame = session and session:encode_frame(CompanionFrame.E_OPACK, payload) or CompanionFrame.encode(CompanionFrame.E_OPACK, payload)
+  local frame = session and session:encode_frame(CompanionFrame.E_OPACK, payload)
+    or CompanionFrame.encode(CompanionFrame.E_OPACK, payload)
   return request, frame
 end
 

@@ -72,13 +72,6 @@ function C4MiniApps.is_binding(binding_id)
   return binding_id >= C4MiniApps.MINIAPP_BINDING_START and binding_id <= C4MiniApps.MINIAPP_BINDING_END
 end
 
-function C4MiniApps.register_binding(binding_id, service)
-  assert(C4MiniApps.is_binding(binding_id), "binding is outside mini app range")
-  assert(type(service) == "table", "service must be a table")
-  assert(type(service.service_id) == "string", "service.service_id is required")
-  C4MiniApps.bindings[binding_id] = service
-end
-
 function C4MiniApps.resolve(binding_id, params)
   local bound = C4MiniApps.bindings[binding_id]
   if bound then
@@ -610,7 +603,8 @@ function C4MiniApps.verify_room_selection(room_id, expected_device_id, reason)
 end
 
 function C4MiniApps.after_launch_selection(app_proxy_id)
-  if (Properties and Properties[C4MiniApps.after_launch_property] or C4MiniApps.after_launch_return) == C4MiniApps.after_launch_native then
+  local after_launch = Properties and Properties[C4MiniApps.after_launch_property] or C4MiniApps.after_launch_return
+  if after_launch == C4MiniApps.after_launch_native then
     if C4MiniApps.select_native_apple_tv_after_launch(app_proxy_id) then
       return
     end

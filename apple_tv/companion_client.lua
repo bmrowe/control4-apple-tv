@@ -663,7 +663,8 @@ function CompanionClient:send_opack(identifier, content, message_type, on_respon
   request = request or Companion.build_request(identifier, content, message_type)
   self:cleanup_pending_responses()
   local payload = Companion.encode_request_payload(request)
-  local frame = self.session and self.session:encode_frame(CompanionFrame.E_OPACK, payload) or CompanionFrame.encode(CompanionFrame.E_OPACK, payload)
+  local frame = self.session and self.session:encode_frame(CompanionFrame.E_OPACK, payload)
+    or CompanionFrame.encode(CompanionFrame.E_OPACK, payload)
   if request._t == 2 then
     self.pending_responses[request._x] = {
       identifier = identifier,
@@ -799,16 +800,6 @@ function CompanionClient:flush_pending_commands(options)
   for _, item in ipairs(queued) do
     self:send_opack(item.identifier, item.content, item.message_type, nil, nil, item.request)
   end
-end
-
-function CompanionClient:launch_app(bundle_id_or_url)
-  assert(type(bundle_id_or_url) == "string" and bundle_id_or_url ~= "", "bundle id or URL required")
-  local key = string.match(bundle_id_or_url, "^[%a][%w+.-]*:") and "_urlS" or "_bundleID"
-  return self:send_or_queue_opack("_launchApp", { [key] = bundle_id_or_url }, 2)
-end
-
-function CompanionClient:fetch_apps()
-  return self:send_or_queue_opack("FetchLaunchableApplicationsEvent", {}, 2)
 end
 
 return {
