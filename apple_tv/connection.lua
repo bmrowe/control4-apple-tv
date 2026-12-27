@@ -107,6 +107,7 @@ function C4Driver.import_credentials(detail_string)
   local credentials = Credentials.parse(detail_string)
   local canonical = Credentials.stringify(credentials)
 
+  C4Driver.clear_repair()
   C4Driver.dispose_companion_client(Companion.client)
   Driver.state = Driver.state or {}
   Driver.state.companion_credentials = canonical
@@ -139,6 +140,7 @@ end
 
 function C4Driver.reset_pairing()
   C4Driver.cancel_timer("AppleTV_companion_watchdog")
+  C4Driver.clear_repair()
   C4Driver.dispose_companion_client(Companion.client)
   C4Driver.pairing_target = nil
   Driver.state = Driver.state or {}
@@ -193,6 +195,7 @@ function C4Driver.on_address_changed(host)
   local reconnect = client ~= nil and client.credentials ~= nil
   local monitoring = AirPlay.monitor_enabled
   Log.debug("Apple TV Address changed; dropping connections to the old address")
+  C4Driver.clear_repair()
   C4Driver.disconnect_companion()
   C4Driver.pairing_target = nil
   AirPlay.port = nil
@@ -331,7 +334,8 @@ function C4Driver.build_companion_client(host, options)
   options = options or {}
   local label = options.label or "Companion"
   C4Driver.dispose_companion_client(Companion.client)
-  local client = CompanionClient.new({
+  local client
+  client = CompanionClient.new({
     host = host,
     port = MDNS.cached_port(host),
     credentials = options.credentials,
@@ -339,6 +343,7 @@ function C4Driver.build_companion_client(host, options)
     on_state = function(state, detail)
       C4Driver.set_connection_state(detail and (state .. ": " .. detail) or state)
       C4Driver.note_companion_session(state)
+      C4Driver.note_pairing_state(client, state)
     end,
     on_message = function(message)
       C4Driver.handle_companion_message(message)
@@ -412,6 +417,7 @@ function C4Driver.pair_companion()
       C4Driver.set_connection_state("Enter PIN from Apple TV")
     end,
     on_paired = function(credentials)
+      local repairing = C4Driver.repair.active
       C4Driver.import_credentials(Credentials.stringify(credentials))
       C4Driver.finish_pairing("companion")
       Log.debug("Pair-Setup complete, credentials saved")
@@ -422,6 +428,7 @@ function C4Driver.pair_companion()
       elseif result_or_err then
         Log.debug("automatic AirPlay credential sharing started")
       end
+      if repairing then C4Driver.connect_companion() end
     end,
   })
   C4Driver.start_companion_client(client, host, "Pair-Setup")
@@ -450,6 +457,7 @@ function C4Driver.cancel_driver_timers()
   C4Driver.cancel_timer("AppleTV_airplay_monitor_watchdog")
   C4Driver.cancel_timer("AppleTV_airplay_monitor_start_watchdog")
   C4Driver.cancel_timer(C4Driver.project_refresh_timer)
+  C4Driver.cancel_timer(C4Driver.repair.timer)
   C4Driver.cancel_timer(Companion.launch.timer)
   C4Driver.cancel_timer(Companion.menu_tap_timer)
   C4Driver.cancel_timer(Companion.hold_timer)

@@ -78,6 +78,8 @@ function Crypto.generate_x25519_keypair()
   return crypto_method(Crypto, "generate_x25519_keypair")()
 end
 
+Crypto.IDENTITY_MISMATCH = "not the Apple TV this driver paired with"
+
 function Crypto.pair_verify_response(credentials, private_key, public_key, server_public_key, encrypted_data)
   return crypto_method(Crypto, "pair_verify_response")(
     credentials, private_key, public_key, server_public_key, encrypted_data)
@@ -507,12 +509,12 @@ function OpenSSLCrypto.pair_verify_response(credentials, private_key, public_key
 
   local identifier = decrypted_tlv[1]
   local signature = decrypted_tlv[10]
-  assert(identifier == credentials.atv_id, "incorrect Apple TV Pair-Verify identifier")
+  assert(identifier == credentials.atv_id, Crypto.IDENTITY_MISMATCH)
   assert(signature, "Apple TV Pair-Verify signature missing")
 
   local device_info = server_public_key .. identifier .. public_key
   local verify_ok = OpenSSLCrypto._verify_ed25519(credentials.ltpk, signature, device_info)
-  assert(verify_ok, "Apple TV Pair-Verify signature invalid")
+  assert(verify_ok, Crypto.IDENTITY_MISMATCH)
 
   local controller_info = public_key .. credentials.client_id .. server_public_key
   if not credentials.controller_ltpk then

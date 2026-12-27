@@ -37,6 +37,7 @@ require("apple_tv.launch")
 require("apple_tv.airplay_monitor")
 require("apple_tv.buttons")
 require("apple_tv.connection")
+require("apple_tv.repair")
 
 -- EC: Composer action and command dispatch (DCP normalises spaces→underscores and handles LUA_ACTION)
 EC.LAUNCH_APP = function(params)

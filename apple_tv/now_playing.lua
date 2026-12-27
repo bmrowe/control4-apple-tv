@@ -224,6 +224,10 @@ function MSP.fallback_art()
 end
 
 function MSP.now_playing()
+  local banner, detail = C4Driver.repair.banner()
+  if banner then
+    return { title = banner, subtitle = detail, album = "", app = "", image = MSP.fallback_art() }
+  end
   local app = Companion.current_app or {}
   local app_name = app.name or ""
   local app_art = app.identifier and MSP.icons()[app.identifier] or MSP.fallback_art()
@@ -373,7 +377,17 @@ function MSP.fetch_icons(rows)
   MSP.next_icon()
 end
 
+function MSP.repair_list()
+  local items = {}
+  for _, row in ipairs(C4Driver.repair.rows()) do
+    items[#items + 1] = "<item>" .. MSP.tag("id", "repair:" .. row[1]) .. MSP.tag("title", row[2]) ..
+      MSP.tag("subtitle", row[3]) .. MSP.tag("default_action", "OpenApp") .. "</item>"
+  end
+  return "<List>" .. table.concat(items) .. "</List>"
+end
+
 function MSP.browse_list()
+  if C4Driver.repair.lost then return MSP.repair_list() end
   local rows = Companion.app_list_rows or {}
   local items = {}
   for _, app in ipairs(rows) do
@@ -406,6 +420,11 @@ function MSP.proxy_command(command, params, args)
     MSP.data_received(params, MSP.browse_list())
   elseif command == "OpenApp" then
     local id = (args or {}).id or MSP.nav_args(params).id
+    local choice = tostring(id or ""):match("^repair:(%w+)$")
+    if choice then
+      MSP.data_received(params, MSP.tag("NextScreen", C4Driver.repair_pick(choice)))
+      return nil
+    end
     MSP.data_received(params, "")
     if id and id ~= "" then
       MSP.put_room_on_device(params.ROOMID)

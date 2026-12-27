@@ -429,6 +429,11 @@ function Companion.update_from_message(message)
     changed.attention = tonumber(content.state)
   end
 
+  if message._i == "_iMC" and tonumber(content._mcF) then
+    Companion.media_flags = tonumber(content._mcF)
+    Log.debug("Companion media controls: " .. string.format("0x%04X", Companion.media_flags))
+  end
+
   if message._i == "FetchLaunchableApplicationsEvent" and message._t == 3 then
     local apps, rows = Companion.parse_app_list(content)
     Companion.app_list = apps
@@ -500,7 +505,19 @@ local HID_COMMANDS = {
   PAGE_DOWN = 19,
 }
 
+-- Media commands that act as buttons: what to send on press and on release.
+local MEDIA_BUTTONS = {
+  FAST_FORWARD = { 8, 9 },
+  REWIND = { 10, 11 },
+  NEXT_TRACK = { 3 },
+  PREVIOUS_TRACK = { 4 },
+}
+
 function Companion.button(name, state, options)
+  if MEDIA_BUTTONS[name] then
+    local media = MEDIA_BUTTONS[name][state or 2]
+    return media and Companion.send_opack("_mcc", { _mcc = media }, 2, options) or nil
+  end
   local command = HID_COMMANDS[name]
   assert(command, "unsupported HID command: " .. tostring(name))
   return Companion.send_opack("_hidC", {
@@ -515,6 +532,17 @@ function Companion.media_control(name, options)
   local command = MEDIA_CONTROL_COMMANDS[name]
   assert(command, "unsupported media control command: " .. tostring(name))
   return Companion.send_opack("_mcc", { _mcc = command }, 2, options)
+end
+
+-- The Apple TV reports which media controls the current app offers.
+local MEDIA_FLAGS = { FAST_FORWARD = 0x10, REWIND = 0x20, SKIP_FORWARD = 0x200, SKIP_BACKWARD = 0x400 }
+
+function Companion.supports_media(name)
+  return math.floor((Companion.media_flags or 0) / MEDIA_FLAGS[name]) % 2 == 1
+end
+
+function Companion.skip(seconds, options)
+  return Companion.send_opack("_mcc", { _mcc = 7, _skpS = OPACK.double(seconds) }, 2, options)
 end
 
 function Companion.button_action(name, action, options)

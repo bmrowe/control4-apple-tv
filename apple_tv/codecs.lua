@@ -142,6 +142,21 @@ function OPACK.int64(high32, low32)
   return { __opack_type = "int64", high32 = high32, low32 = low32 }
 end
 
+-- Always a float on the wire, as Apple expects for times even when they are whole.
+function OPACK.double(value)
+  assert(type(value) == "number" and value ~= 0 and math.abs(value) < math.huge, "unsupported OPACK double")
+  return { __opack_type = "double", value = value }
+end
+
+local function encode_float64_le(value)
+  local mantissa, exponent = math.abs(value), 0
+  while mantissa >= 2 do mantissa, exponent = mantissa / 2, exponent + 1 end
+  while mantissa < 1 do mantissa, exponent = mantissa * 2, exponent - 1 end
+  local fraction = (mantissa - 1) * 2 ^ 52
+  local high = (value < 0 and 0x80000000 or 0) + (exponent + 1023) * 0x100000 + math.floor(fraction / 2 ^ 32)
+  return Bytes.uint_le(fraction % 2 ^ 32, 4) .. Bytes.uint_le(high, 4)
+end
+
 local function opack_ordered_entries(value)
   local keys = {}
   for key in pairs(value) do
@@ -250,6 +265,10 @@ function OPACK._encode(value, object_list)
       .. Bytes.uint_le(value.low32, 4)
       .. Bytes.uint_le(value.high32, 4)
     return opack_reuse_or_store(packed_bytes, object_list)
+  end
+
+  if value_type == "table" and value.__opack_type == "double" then
+    return opack_reuse_or_store(string.char(0x36) .. encode_float64_le(value.value), object_list)
   end
 
   if value_type == "boolean" then

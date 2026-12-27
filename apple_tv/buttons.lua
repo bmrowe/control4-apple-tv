@@ -128,6 +128,51 @@ function C4Driver.remote_button_action(hid, action, options)
   return Companion.button_action(hid, action, options)
 end
 
+-- Skip, rewind and fast forward use the app's own controls when it has them, and
+-- press or hold the arrows when it doesn't.
+local TRANSPORT = {
+  SKIP_FWD = { arrow = "RIGHT", skip = "SKIP_FORWARD", sign = 1 },
+  SKIP_REV = { arrow = "LEFT", skip = "SKIP_BACKWARD", sign = -1 },
+  SCAN_FWD = { arrow = "RIGHT", skip = "SKIP_FORWARD", sign = 1, seek = "FAST_FORWARD" },
+  SCAN_REV = { arrow = "LEFT", skip = "SKIP_BACKWARD", sign = -1, seek = "REWIND" },
+}
+local SEEK_TAP_MS = 400
+
+function C4Driver.skip_seconds()
+  return tonumber(Properties and Properties["Skip Time"]) or 15
+end
+
+local function skip(button)
+  local seconds = C4Driver.skip_seconds()
+  if seconds <= 0 or not Companion.supports_media(button.skip) then return nil end
+  C4Driver.release_held_button("another button pressed")
+  return { Companion.skip(button.sign * seconds) }
+end
+
+function C4Driver.transport_button(command, action)
+  local button = TRANSPORT[command]
+  if not button then return nil, false end
+  local verb = string.lower(tostring(action or ""))
+  local held = Companion.held_button
+  if UP_ACTIONS[verb] then
+    if button.seek and held == button.seek then
+      local released = C4Driver.remote_button_action(button.seek, action)
+      if C4Driver.now_ms() - (Companion.seek_started_at_ms or 0) < SEEK_TAP_MS then skip(button) end
+      return released, true
+    end
+    if held == button.arrow then return C4Driver.remote_button_action(button.arrow, action), true end
+    return nil, true
+  end
+  if DOWN_ACTIONS[verb] and button.seek then
+    if held == button.seek or not Companion.supports_media(button.seek) then
+      return C4Driver.remote_button_action(held == button.seek and button.seek or button.arrow, action), true
+    end
+    Companion.seek_started_at_ms = C4Driver.now_ms()
+    return C4Driver.remote_button_action(button.seek, action), true
+  end
+  return skip(button) or C4Driver.remote_button_action(button.arrow, action), true
+end
+
 function C4Driver.send_remote_button(hid, action, hold)
   C4Driver.ensure_companion_client_if_paired()
   C4Driver.ensure_airplay_monitor_for_room("device specific command")
@@ -145,6 +190,8 @@ C4Driver.remote_buttons = {
   ["Guide"] = { "GUIDE" },
   ["Select"] = { "SELECT" },
   ["Play/Pause"] = { "PLAY_PAUSE" },
+  ["Next Track"] = { "NEXT_TRACK" },
+  ["Previous Track"] = { "PREVIOUS_TRACK" },
   ["Channel Up"] = { "CHANNEL_UP" },
   ["Channel Down"] = { "CHANNEL_DOWN" },
   ["Volume Up"] = { "VOLUME_UP" },

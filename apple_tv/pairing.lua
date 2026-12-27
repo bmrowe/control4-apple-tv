@@ -110,6 +110,15 @@ function PairVerify.decode_pairing_data(payload, context)
   return tlv, message
 end
 
+-- The HAP error in a Companion auth frame, or nil. An M4 may carry no pairing data.
+function PairVerify.error_code(payload)
+  local ok, code = pcall(function()
+    local raw = TLV8.decode(OPACK.decode(payload)._pd.data)[7]
+    return raw and Bytes.read_uint_le(raw)
+  end)
+  return ok and code or nil
+end
+
 function PairVerify.new(credentials, crypto)
   return setmetatable({
     credentials = credentials,
@@ -373,6 +382,8 @@ function PairSetup:handle_m6(frame)
     " atv_public_key_len=" .. tostring(#atv_ltpk))
   return Credentials.parse(credentials_str)
 end
+
+PairVerify.ERROR_AUTHENTICATION = 2
 
 return {
   PairVerify = PairVerify,

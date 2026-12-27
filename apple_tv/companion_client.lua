@@ -467,6 +467,7 @@ function CompanionClient:start_text_input()
 end
 
 function CompanionClient:subscribe_initial_events()
+  Companion.media_flags = nil
   for _, event in ipairs({ "_iMC", "SystemStatus", "TVSystemStatus" }) do
     self:send_opack("_interest", { _regEvents = OPACK.array({ event }) }, 1)
   end
@@ -528,9 +529,20 @@ end
 function CompanionClient:handle_pair_verify_frame(frame)
   if frame.frame_type ~= CompanionFrame.PV_NEXT then return false end
 
+  -- Raised so the receive path closes the socket.
+  local code = PairVerify.error_code(frame.payload)
+  if code then
+    self.pairing_rejected = code == PairVerify.ERROR_AUTHENTICATION
+    error("Apple TV refused Pair-Verify: error " .. tostring(code))
+  end
+
   if self.state == "PAIR_VERIFY_STARTED" then
     Log.debug("Pair-Verify M2 received: finishing Pair-Verify")
-    local next_frame, keys = self.verifier:finish(frame)
+    local ok, next_frame, keys = pcall(self.verifier.finish, self.verifier, frame)
+    if not ok then
+      self.pairing_rejected = tostring(next_frame):find(Crypto.IDENTITY_MISMATCH, 1, true) ~= nil
+      error(next_frame, 0)
+    end
     self:send_raw(next_frame)
     self.pending_pair_verify_keys = keys
     self:set_state("PAIR_VERIFY_M3_SENT")

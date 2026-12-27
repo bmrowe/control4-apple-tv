@@ -59,6 +59,9 @@ local C4MiniApps = {
     GREEN = "Do Nothing",
     YELLOW = "Do Nothing",
     BLUE = "Do Nothing",
+    CUSTOM_1 = "Do Nothing",
+    CUSTOM_2 = "Do Nothing",
+    CUSTOM_3 = "Do Nothing",
   },
   button_properties = {
     OFF = "On Power Off",
@@ -68,6 +71,9 @@ local C4MiniApps = {
     GREEN = "Green Button",
     YELLOW = "Yellow Button",
     BLUE = "Blue Button",
+    CUSTOM_1 = "Custom Button 1",
+    CUSTOM_2 = "Custom Button 2",
+    CUSTOM_3 = "Custom Button 3",
   },
   room_ids = {},
   room_sources = {},
@@ -854,6 +860,15 @@ C4MiniApps.BUTTON_CHOICES = {
   ["Home"] = "HOME", ["TV/Home"] = "HOME", ["Menu"] = "MENU", ["Back"] = "MENU",
   ["Guide"] = "GUIDE", ["Select"] = "SELECT", ["Play/Pause"] = "PLAY_PAUSE",
   ["Up"] = "UP", ["Down"] = "DOWN", ["Left"] = "LEFT", ["Right"] = "RIGHT",
+  ["Control Center"] = "HOME", ["App Switcher"] = "HOME",
+  ["Next Track"] = "NEXT_TRACK", ["Previous Track"] = "PREVIOUS_TRACK",
+}
+C4MiniApps.CHOICE_GESTURES = { ["Control Center"] = "hold", ["App Switcher"] = "double" }
+
+-- Control4 sends the colour buttons as PROGRAM_A to PROGRAM_D.
+C4MiniApps.COMMAND_ALIASES = {
+  PROGRAM_A = "RED", PROGRAM_B = "GREEN", PROGRAM_C = "YELLOW", PROGRAM_D = "BLUE",
+  EXIT = "BACK", PLAY_TOGGLE = "PLAY_PAUSE",
 }
 
 -- Proxy commands that press a button without a property to remap them.
@@ -872,7 +887,8 @@ C4MiniApps.REMOTE_COMMANDS = {
 -- tvOS has no stop, so STOP pauses.
 C4MiniApps.MEDIA_COMMANDS = { PLAY = "PLAY", PAUSE = "PAUSE", STOP = "PAUSE" }
 
--- Returns the HID button and whether a property decided it, "Do Nothing" included.
+-- Returns the HID button, whether a property decided it ("Do Nothing" included),
+-- and "hold" or "double" for the choices that are not a plain press.
 function C4MiniApps.mapped_button(command)
   local property_name = C4MiniApps.button_properties[command] or (command .. " Button")
   local configured = Properties and Properties[property_name] or C4MiniApps.button_defaults[command]
@@ -882,7 +898,7 @@ function C4MiniApps.mapped_button(command)
   if not hid then
     Log.error("unknown " .. property_name .. " mapping: " .. tostring(configured))
   end
-  return hid, true
+  return hid, true, C4MiniApps.CHOICE_GESTURES[configured]
 end
 
 function C4MiniApps.launch_selected(service, where)
@@ -923,6 +939,7 @@ function C4MiniApps.handle_proxy_command(binding_id, command, params)
   end
   local action
   command, action = C4MiniApps.normalize_proxy_button(tostring(command or ""), params)
+  command = C4MiniApps.COMMAND_ALIASES[command] or command
 
   if binding_id == C4MiniApps.SWITCHER_PROXY and command == "SET_INPUT" then
     local input = tonumber(params.INPUT)
@@ -941,18 +958,27 @@ function C4MiniApps.handle_proxy_command(binding_id, command, params)
 
   local media_command = C4MiniApps.MEDIA_COMMANDS[command]
   if media_command then
-    if action == "up" then return nil end
+    if C4Driver.repair_key(nil, action) or action == "up" then return nil end
     C4Driver.release_held_button("another button pressed")
     C4Driver.ensure_companion_client_if_paired()
     C4Driver.ensure_airplay_monitor_for_room("remote command")
     return { Companion.media_control(media_command) }
   end
 
-  local hid, decided = C4MiniApps.mapped_button(command)
+  local hid, decided, gesture = C4MiniApps.mapped_button(command)
   if not decided then hid = C4MiniApps.REMOTE_COMMANDS[command] end
+  local digit = command:match("^NUMBER_(%d)$")
+  if (hid or digit) and C4Driver.repair_key(digit, action, command) then return nil end
   if hid then
     C4Driver.ensure_companion_client_if_paired()
     C4Driver.ensure_airplay_monitor_for_room("remote command")
+    if gesture then
+      if action == "up" then return nil end
+      C4Driver.release_held_button("another button pressed")
+      action = gesture
+    end
+    local sent, handled = C4Driver.transport_button(command, action)
+    if handled then return sent end
     return C4Driver.remote_button_action(hid, action)
   end
   if not decided then Log.debug("unhandled proxy command " .. command) end

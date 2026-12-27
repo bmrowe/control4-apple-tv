@@ -22,6 +22,7 @@
 	<Item type="file" name="apple_tv/airplay_monitor.lua" c4zDir = "apple_tv"/>
 	<Item type="file" name="apple_tv/buttons.lua" c4zDir = "apple_tv"/>
 	<Item type="file" name="apple_tv/connection.lua" c4zDir = "apple_tv"/>
+	<Item type="file" name="apple_tv/repair.lua" c4zDir = "apple_tv"/>
 	<Item type="file" name="www/icons/device_sm.png" c4zDir = "www/icons"/>
 	<Item type="file" name="www/icons/device_lg.png" c4zDir = "www/icons"/>
 	<Item type="file" name="www/icons/apps_sm.png" c4zDir = "www/icons"/>

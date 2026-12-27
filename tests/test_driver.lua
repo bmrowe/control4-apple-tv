@@ -4491,6 +4491,102 @@ function tests.remote_passthrough_debounces_duplicate_power_off_from_proxies()
   Driver.C4MiniApps.last_power_off_at_ms = old_last_power_off_at_ms
 end
 
+function tests.opack_double_matches_ieee754()
+  local OPACK, Bytes = Driver.OPACK, Driver.Bytes
+  for value, hex in pairs({ [15] = "360000000000002e40", [-15] = "360000000000002ec0", [0.1] = "369a9999999999b93f" }) do
+    local encoded = OPACK.encode(OPACK.double(value))
+    assert_eq(Bytes.hex(encoded), hex, value .. " encoded")
+    assert_eq(OPACK.decode(encoded), value, value .. " decoded")
+  end
+end
+
+function tests.skip_and_seek_use_the_apps_controls_when_offered()
+  local C4Driver, Companion = Driver.C4Driver, Driver.Companion
+  local old_properties, old_now, old_flags = Properties, C4Driver.now_ms, Companion.media_flags
+  local now = 1000000
+  C4Driver.now_ms = function() return now end
+  Properties = {}
+  local function flags(value)
+    C4Driver.handle_companion_message({ _i = "_iMC", _t = 1, _c = { _mcF = value } })
+  end
+  local function sent(...)
+    Companion.sent_messages = {}
+    for _, command in ipairs({ ... }) do
+      if type(command) == "number" then now = now + command else ReceivedFromProxy(5001, command, {}) end
+    end
+    local out = {}
+    for _, message in ipairs(Companion.sent_messages) do
+      local c = message._c
+      out[#out + 1] = c._hidC and (c._hidC .. ":" .. c._hBtS) or
+        ("mcc" .. c._mcc .. (c._skpS and "=" .. c._skpS.value or ""))
+    end
+    return table.concat(out, " ")
+  end
+
+  flags(0x0103)
+  assert_eq(sent("SKIP_FWD"), "4:1 4:2", "no skip control presses right")
+  assert_eq(sent("START_SCAN_REV", 900, "STOP_SCAN_REV"), "3:1 3:2", "no rewind control holds left")
+
+  flags(0x0633)
+  assert_eq(sent("SKIP_FWD"), "mcc7=15", "skips 15 seconds by default")
+  Properties = { ["Skip Time"] = "30" }
+  assert_eq(sent("SKIP_REV"), "mcc7=-30", "back, by the time set")
+  assert_eq(sent("SCAN_FWD"), "mcc7=30", "a tap of fast forward skips")
+  assert_eq(sent("START_SCAN_FWD", 900, "STOP_SCAN_FWD"), "mcc8 mcc9", "held fast forward")
+  assert_eq(sent("START_SCAN_REV", 900, "STOP_SCAN_REV"), "mcc10 mcc11", "held rewind")
+  assert_eq(sent("START_SCAN_FWD", 100, "STOP_SCAN_FWD"), "mcc8 mcc9 mcc7=30", "a quick press skips")
+  assert_eq(sent("START_SCAN_FWD", 900, "PLAY", "STOP_SCAN_FWD"), "mcc8 mcc9 mcc1", "play ends fast forward")
+
+  Companion.sent_messages = {}
+  ReceivedFromProxy(5001, "START_SCAN_FWD", {})
+  flags(0)
+  now = now + 900
+  ReceivedFromProxy(5001, "STOP_SCAN_FWD", {})
+  assert_eq(Companion.sent_messages[2]._c._mcc, 9, "released even if the app stops offering it")
+  flags(0x0633)
+  assert_eq(sent("RIGHT"), "4:1 4:2", "the arrows are never remapped")
+  Properties = { ["Skip Time"] = "0" }
+  assert_eq(sent("SKIP_FWD"), "4:1 4:2", "0 keeps the arrow press")
+
+  Properties = { ["Custom Button 1"] = "Next Track" }
+  assert_eq(sent("CUSTOM_1"), "mcc3", "next track")
+  Companion.sent_messages = {}
+  ExecuteCommand("Previous Track", {})
+  assert_eq(#Companion.sent_messages, 1, "previous track is sent once")
+  assert_eq(Companion.sent_messages[1]._c._mcc, 4, "previous track")
+  Properties, C4Driver.now_ms, Companion.media_flags = old_properties, old_now, old_flags
+end
+
+function tests.color_custom_exit_and_play_toggle_use_control4_names()
+  local old_properties = Properties
+  local function press(command, properties)
+    Properties = properties or {}
+    Driver.Companion.sent_messages = {}
+    ReceivedFromProxy(5001, command, { BEGIN = "1" })
+    ReceivedFromProxy(5001, "END_" .. command, { DURATION = "80" })
+    local sent = {}
+    for _, message in ipairs(Driver.Companion.sent_messages) do
+      sent[#sent + 1] = message._c._hidC .. ":" .. message._c._hBtS
+    end
+    return table.concat(sent, " ")
+  end
+  for command, property in pairs({ PROGRAM_A = "Red Button", PROGRAM_B = "Green Button",
+    PROGRAM_C = "Yellow Button", PROGRAM_D = "Blue Button", CUSTOM_1 = "Custom Button 1",
+    CUSTOM_2 = "Custom Button 2", CUSTOM_3 = "Custom Button 3" }) do
+    assert_eq(press(command), "", command .. " does nothing by default")
+    assert_eq(press(command, { [property] = "Select" }), "6:1 6:2", command .. " follows " .. property)
+  end
+  assert_eq(press("CUSTOM_1", { ["Custom Button 1"] = "App Switcher" }), "7:1 7:2 7:1 7:2", "double Home")
+  local hold, held = Driver.C4Driver.button_hold, nil
+  Driver.C4Driver.button_hold = function(hid) held = hid end
+  press("CUSTOM_1", { ["Custom Button 1"] = "Control Center" })
+  Driver.C4Driver.button_hold = hold
+  assert_eq(held, "HOME", "Control Center holds Home")
+  assert_eq(press("EXIT"), "5:1 5:2", "exit is back")
+  assert_eq(press("PLAY_TOGGLE"), "14:1 14:2", "play toggle")
+  Properties = old_properties
+end
+
 function tests.remote_passthrough_uses_color_button_mappings()
   local old_properties = Properties
   local cases = {
@@ -6800,6 +6896,252 @@ function tests.standard_builds_ignore_navigator_requests()
       "controller://driver/appleTV/icons/device/experience_512.png", "media_player info is not base64")
     assert_eq(sent("UPDATE_MEDIA_INFO")[1].params.ROOMID, nil, "no per-room copies")
     assert_eq(#sent("PLAY"), 1, "media_player play state")
+  end)
+end
+
+-- A paired voice build whose Apple TV answers however the test says.
+local function with_repair(body)
+  local C4Driver, Companion, Crypto = Driver.C4Driver, Driver.Companion, Driver.Crypto
+  local connect, airplay = C4Driver.connect_companion, C4Driver.try_companion_credentials_for_airplay
+  local provider, credentials, target = Crypto.provider, Companion.credentials, C4Driver.pairing_target
+  local old_set_timer, cached_port, has_cached = SetTimer, Driver.MDNS.cached_port, Driver.MDNS.has_cached_port
+  local srp = {}
+  for name, fake in pairs({ compute_A = string.rep("A", 384), compute_x = "x", compute_u = "u",
+    compute_session_key = string.rep("K", 64), compute_M1 = string.rep("M", 64), verify_M2 = true }) do
+    srp[name] = Driver.SRP[name]
+    Driver.SRP[name] = function() return fake end
+  end
+  local ok, err = pcall(with_msp_c4, function(env, sent)
+    env.sockets, env.timers, env.pressed, env.now, env.identity_ok = {}, {}, {}, 1000000, true
+    C4Driver.connect_companion = connect
+    C4Driver.try_companion_credentials_for_airplay = function() env.airplay_shared = true end
+    C4Driver.remote_button_action = function(hid) env.pressed[#env.pressed + 1] = hid end
+    Driver.Storage.save = function(state) env.saved = state.companion_credentials end
+    Driver.MDNS.cached_port = function() return 49153 end
+    Driver.MDNS.has_cached_port = function() return true end
+    SetTimer = function(name, _, callback) env.timers[name] = callback end
+    C4.GetTime = function() return env.now end
+    C4.CreateTCPClient = function()
+      local socket = { writes = {} }
+      for _, name in ipairs({ "OnConnect", "OnRead", "OnDisconnect", "OnError" }) do
+        socket[name] = function(self, callback) self["_" .. name] = callback; return self end
+      end
+      function socket:Connect() return self end
+      function socket:ReadUpTo() end
+      function socket:Write(data) self.writes[#self.writes + 1] = data end
+      function socket:Close() self.closed = true end
+      env.sockets[#env.sockets + 1] = socket
+      return socket
+    end
+    Crypto.provider = {
+      generate_x25519_keypair = function() return { private_key = "p", public_key = string.rep("P", 32) } end,
+      generate_ed25519_keypair = function() return { private_key = string.rep("s", 32), public_key = string.rep("p", 32) } end,
+      pair_verify_response = function()
+        assert(env.identity_ok, Crypto.IDENTITY_MISMATCH)
+        return "response", "shared"
+      end,
+      hkdf_sha512 = function() return string.rep("k", 32) end,
+      ed25519_sign = function() return string.rep("S", 64) end,
+      random_bytes = function(n) return string.rep("r", n) end,
+      encrypt = function(_, data) return data .. string.rep("\0", 16) end,
+      decrypt = function(_, data) return data:sub(1, -17) end,
+    }
+    function env.reply(frame_type, tlv)
+      local socket = env.sockets[#env.sockets]
+      socket._OnRead(socket, Driver.CompanionFrame.encode(Driver.CompanionFrame[frame_type],
+        Driver.OPACK.encode(Driver.OPACK.dict({ { "_pd", Driver.OPACK.bytes(Driver.TLV8.encode_ordered(tlv)) } }))))
+    end
+    function env.accept_socket()
+      local socket = env.sockets[#env.sockets]
+      socket._OnConnect(socket)
+      return socket
+    end
+    function env.verify(code)
+      env.accept_socket()
+      env.reply("PV_NEXT", { { 3, string.rep("P", 32) }, { 5, "challenge" } })
+      if code then env.reply("PV_NEXT", { { 6, "\4" }, { 7, string.char(code) } }) end
+    end
+    function env.show_code()
+      env.accept_socket()
+      env.reply("PS_NEXT", { { 6, "\2" }, { 2, string.rep("s", 16) }, { 3, string.rep("B", 384) } })
+    end
+    function env.finish_pairing()
+      env.reply("PS_NEXT", { { 6, "\4" }, { 4, string.rep("2", 64) } })
+      env.reply("PS_NEXT", { { 6, "\6" }, { 5, Driver.TLV8.encode_ordered({
+        { 1, "NEW-ATV" }, { 3, string.rep("n", 32) }, { 10, string.rep("S", 64) } }) .. string.rep("\0", 16) } })
+    end
+    function env.list()
+      env.proxy = {}
+      ReceivedFromProxy(5001, "Browse", { NAVID = "halo", SEQ = "1" })
+      return sent("DATA_RECEIVED")[1].params.DATA
+    end
+    function env.pick(id)
+      env.proxy = {}
+      ReceivedFromProxy(5001, "OpenApp", { NAVID = "halo", SEQ = "2", ROOMID = "12",
+        ARGS = '<args><arg name="id">' .. id .. "</arg></args>" })
+      return sent("DATA_RECEIVED")[1].params.DATA
+    end
+    Properties = { ["Apple TV Address"] = "192.0.2.5" }
+    C4Driver.import_credentials("aa:bb:cc:dd")
+    env.saved = nil
+    C4Driver.connect_companion()
+    body(env, C4Driver, Companion)
+  end)
+  C4Driver.clear_repair()
+  C4Driver.connect_companion, C4Driver.try_companion_credentials_for_airplay = connect, airplay
+  Crypto.provider, Companion.credentials, C4Driver.pairing_target = provider, credentials, target
+  SetTimer, Driver.MDNS.cached_port, Driver.MDNS.has_cached_port = old_set_timer, cached_port, has_cached
+  for name, original in pairs(srp) do Driver.SRP[name] = original end
+  if not ok then error(err, 0) end
+end
+
+function tests.repair_from_the_on_screen_list_replaces_a_refused_pairing()
+  with_repair(function(env, C4Driver, Companion)
+    env.verify(2)
+    assert_eq(C4Driver.repair.lost, true, "a refused pairing is noticed")
+    assert_eq(Companion.client.session, nil, "and never becomes a session")
+    assert(Properties["Connection State"]:find("Pairing Lost", 1, true), "Composer says so")
+    assert_eq(C4Driver.MSP.now_playing().title, "Apple TV needs pairing", "so does the remote's screen")
+    assert(env.list():find("<id>repair:start</id>", 1, true), "the app list offers to pair")
+    assert_eq(#env.sockets, 1, "looking at the list shows no code")
+
+    ReceivedFromProxy(5001, "START_UP", {})
+    ReceivedFromProxy(5001, "STOP_UP", {})
+    assert_eq(#env.sockets, 2, "a press starts pairing once")
+    assert_eq(#env.pressed, 0, "and is not sent as a button")
+    env.show_code()
+    assert(env.list():find("<id>repair:0</id><title>0</title>", 1, true), "the list has digits")
+    assert_eq(env.pick("repair:9"), "<NextScreen>AppsScreen</NextScreen>", "a digit redraws the list")
+    assert_eq(env.pick("repair:clear"), "<NextScreen>AppsScreen</NextScreen>", "starting over")
+    env.pick("repair:4")
+    env.pick("repair:0")
+    assert(env.list():find("Code: 40__", 1, true), "progress is shown")
+    env.pick("repair:7")
+    assert_eq(#env.device, 0, "digits don't switch rooms")
+    local submitted
+    local submit = Companion.client.pair_setup_submit_pin
+    Companion.client.pair_setup_submit_pin = function(self, pin) submitted = pin; return submit(self, pin) end
+    assert_eq(env.pick("repair:1"), "<NextScreen>#nowplaying</NextScreen>", "the last digit leaves the list")
+    assert_eq(submitted, "4071", "the code")
+    env.finish_pairing()
+
+    assert_eq(C4Driver.repair.lost, false, "paired")
+    assert(env.saved:find(Driver.Bytes.hex("NEW-ATV"), 1, true), "new credentials are saved")
+    assert_eq(env.airplay_shared, true, "AirPlay is paired again too")
+    assert_eq(#env.sockets, 3, "and it reconnects")
+    ReceivedFromProxy(5001, "UP", {})
+    assert_eq(env.pressed[1], "UP", "buttons work again")
+  end)
+end
+
+function tests.repair_takes_the_code_from_number_buttons()
+  with_repair(function(env, C4Driver, Companion)
+    env.identity_ok = false
+    env.verify()
+    assert_eq(C4Driver.repair.lost, true, "a reset Apple TV has a new identity")
+    ReceivedFromProxy(5001, "NUMBER_5", {})
+    env.show_code()
+    for _, digit in ipairs({ 1, 2, 3, 4 }) do
+      ReceivedFromProxy(5001, "START_NUMBER_" .. digit, {})
+      ReceivedFromProxy(5001, "STOP_NUMBER_" .. digit, {})
+    end
+    assert_eq(C4Driver.repair.digits, "1234", "the press that asked for the code is not part of it")
+    assert_eq(Companion.client.state, "PAIR_SETUP_M3_SENT", "submitted")
+  end)
+end
+
+function tests.repair_wrong_code_or_timeout_keeps_the_saved_pairing()
+  with_repair(function(env, C4Driver, Companion)
+    env.verify(2)
+    ReceivedFromProxy(5001, "SELECT", {})
+    env.show_code()
+    for _ = 1, 4 do ReceivedFromProxy(5001, "NUMBER_1", {}) end
+    env.reply("PS_NEXT", { { 6, "\4" }, { 7, "\2" } })
+    assert_eq(C4Driver.repair.active, false, "a wrong code ends the attempt")
+    assert_eq(C4Driver.repair.lost, true, "still unpaired")
+    assert_eq(env.saved, nil, "nothing is overwritten")
+    ReceivedFromProxy(5001, "SELECT", {})
+    assert_eq(#env.sockets, 2, "leftover presses don't ask again")
+    env.now = env.now + 5000
+    ReceivedFromProxy(5001, "SELECT", {})
+    assert_eq(#env.sockets, 3, "a later press does")
+    env.show_code()
+    local socket = env.sockets[3]
+    socket._OnDisconnect(socket, 0, "")
+    assert_eq(C4Driver.repair.active, false, "the Apple TV giving up ends the attempt")
+    env.now = env.now + 5000
+    ReceivedFromProxy(5001, "SELECT", {})
+    env.timers[C4Driver.repair.timer]()
+    assert_eq(C4Driver.repair.active, false, "so does the timeout")
+    assert_eq(Companion.client, nil, "no half-paired client is left")
+
+    ReceivedFromProxy(5001, "ON", {})
+    env.verify()
+    env.reply("PV_NEXT", { { 6, "\4" } })
+    Companion.client:set_state("SESSION_ACTIVE")
+    assert_eq(C4Driver.repair.lost, false, "the old pairing working again clears it")
+  end)
+end
+
+function tests.repair_takes_the_code_from_the_arrows()
+  with_repair(function(env, C4Driver, Companion)
+    local function press(command, times)
+      for _ = 1, times or 1 do
+        ReceivedFromProxy(5001, command, { BEGIN = "1" })
+        ReceivedFromProxy(5001, "END_" .. command, { DURATION = "80" })
+      end
+    end
+    local function title() return C4Driver.MSP.now_playing().title end
+    env.verify(2)
+    press("DOWN")
+    press("ENTER")
+    press("DOWN")
+    assert_eq(C4Driver.repair.digits, "", "presses before the code is shown don't count")
+    env.show_code()
+    assert_eq(title(), "Code: [0] _ _ _", "the screen shows the digit to change")
+    press("UP", 4)
+    assert_eq(title(), "Code: [4] _ _ _", "up")
+    press("ENTER")
+    press("DOWN")
+    assert_eq(title(), "Code: 4 [9] _ _", "down wraps around")
+    press("RIGHT")
+    press("LEFT")
+    assert_eq(title(), "Code: 4 [9] _ _", "left goes back")
+    press("SELECT")
+    press("SELECT")
+    press("UP", 2)
+    assert_eq(title(), "Code: 4 9 0 [2]", "the last digit")
+    local submitted
+    local submit = Companion.client.pair_setup_submit_pin
+    Companion.client.pair_setup_submit_pin = function(self, pin) submitted = pin; return submit(self, pin) end
+    press("ENTER")
+    assert_eq(submitted, "4902", "the code")
+    assert_eq(#env.pressed, 0, "no press reaches the Apple TV as a button")
+    env.finish_pairing()
+    assert_eq(C4Driver.repair.lost, false, "paired")
+  end)
+end
+
+function tests.repair_starts_from_play_pause_and_stop()
+  for _, command in ipairs({ "PLAY", "PAUSE", "STOP" }) do
+    with_repair(function(env, C4Driver, Companion)
+      env.verify(2)
+      Companion.sent_messages = {}
+      ReceivedFromProxy(5001, "START_" .. command, {})
+      ReceivedFromProxy(5001, "END_" .. command, {})
+      assert_eq(C4Driver.repair.active, true, command .. " starts pairing")
+      assert_eq(#Companion.sent_messages, 0, command .. " is not sent as a media command")
+    end)
+  end
+end
+
+function tests.repair_ignores_other_pair_verify_errors()
+  with_repair(function(env, C4Driver, Companion)
+    env.verify(7)
+    assert_eq(Companion.client.state, "ERROR", "busy is an error")
+    assert_eq(C4Driver.repair.lost, false, "not a lost pairing")
+    ReceivedFromProxy(5001, "UP", {})
+    assert_eq(env.pressed[1], "UP", "buttons go on as before")
   end)
 end
 

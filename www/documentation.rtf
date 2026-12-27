@@ -153,9 +153,9 @@ Navigator long presses and keypad press/release events hold the button down on t
 \f0\b RECORD
 \f1\b0 , 
 \f0\b DVR
-\f1\b0 , and the colour buttons can be remapped in Properties. PREV is Back by default; RECORD and DVR do nothing until you pick something.\
+\f1\b0 , the colour buttons and the Halo custom buttons can be remapped in Properties. PREV is Back by default; RECORD, DVR, colour and custom buttons do nothing until you pick something. Custom buttons can also open Control Center or the App Switcher, or change track.\
 \
-Play and pause are separate: play never pauses. Stop pauses, as tvOS has no stop. Rewind and fast forward press left and right, as the skip buttons do, and can be held.\
+Play and pause are separate: play never pauses. Stop pauses, as tvOS has no stop. Skip, rewind and fast forward use the app's own controls when it has them, and press left and right when it doesn't. Hold rewind or fast forward to keep going; a quick press skips.\
 \
 
 \f0\b Properties
@@ -210,8 +210,11 @@ Play and pause are separate: play never pauses. Stop pauses, as tvOS has no stop
 \f2 appleTV.c4z
 \f1  device.\
 
-\f0\b MENU / GUIDE / INFO / CANCEL / PREV / RECORD / DVR / Red / Green / Yellow / Blue Button:
+\f0\b MENU / GUIDE / INFO / CANCEL / PREV / RECORD / DVR / Red / Green / Yellow / Blue Button, Custom Button 1 / 2 / 3:
 \f1\b0  Configurable remote button mappings.\
+
+\f0\b Skip Time:
+\f1\b0  Seconds the skip buttons move (0-120, default 15) in apps that support it. 0 always presses left and right.\
 
 \f0\b Max Hold Time:
 \f1\b0  Safety auto-release timeout (1-60 seconds, default 10) for held buttons.\
@@ -288,7 +291,7 @@ Play and pause are separate: play never pauses. Stop pauses, as tvOS has no stop
 \f1 .\
 
 \f0\b Commands:
-\f1\b0  Launch App, Launch App By ID, Home, Menu, Guide, Select, Play/Pause, Channel Up/Down, Volume Up/Down, Page Up/Down, Control Center, App Switcher, Sleep, Wake.\
+\f1\b0  Launch App, Launch App By ID, Home, Menu, Guide, Select, Play/Pause, Next/Previous Track, Channel Up/Down, Volume Up/Down, Page Up/Down, Control Center, App Switcher, Sleep, Wake.\
 \pard\pardeftab720\partightenfactor0
 \cf0 \
 \pard\pardeftab720\partightenfactor0

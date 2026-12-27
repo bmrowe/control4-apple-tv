@@ -66,11 +66,25 @@ Video and others).
 Navigator long presses and keypad press/release hold the button down on the Apple TV
 until it's released, so scrubbing and context menus work. If a release never arrives,
 the button is released after `Max Hold Time` and `Hold Timed Out` fires. The MENU,
-GUIDE, INFO, CANCEL, PREV, RECORD, DVR and colour buttons can be remapped in properties.
-PREV is Back by default; RECORD and DVR do nothing until you pick something.
+GUIDE, INFO, CANCEL, PREV, RECORD, DVR, colour and Halo custom buttons can be remapped in
+properties. PREV is Back by default; RECORD, DVR, colour and custom buttons do nothing until
+you pick something. Custom buttons can also open Control Center or the App Switcher,
+or change track.
 
-Play and pause are separate: play never pauses. Stop pauses, as tvOS has no stop. Rewind
-and fast forward press left and right, as the skip buttons do, and can be held.
+Play and pause are separate: play never pauses. Stop pauses, as tvOS has no stop. Skip,
+rewind and fast forward use the app's own controls when it has them, and press left and right
+when it doesn't. `Skip Time` sets the seconds to skip (15 by default; 0 always presses left
+and right). Hold rewind or fast forward to keep going; a quick press skips.
+
+## Pairing again from the remote
+
+If the Apple TV forgets the pairing (after a reset, or if Control4 is removed from its
+Remotes settings), `Connection State` reads `Pairing Lost`. Press any button on the remote
+and the TV shows a code. With the voice build, the Halo or app screen shows the code as you
+enter it: up and down change the digit, select enters it, left goes back. You can also pick
+the digits in the Apple TV's app list. On remotes with number buttons, type them. With the
+standard build and a remote without number buttons, enter the code in `Pairing PIN` in
+Composer.
 
 ## Programming
 
@@ -80,7 +94,7 @@ and fast forward press left and right, as the skip buttons do, and can be held.
 - **Conditionals:** playing, paused, asleep, screensaver, connected, current app
 - **Variables:** `POWERED_ON`, `DISPLAY_STATE`, `PLAY_STATE`, `CURRENT_APP`,
   `CURRENT_APP_ID`, `TITLE`, `ARTIST`, `ALBUM`, `SERIES`, `CONNECTED`
-- **Commands:** Home, Menu, Guide, Select, Play/Pause, Channel and Page Up/Down,
+- **Commands:** Home, Menu, Guide, Select, Play/Pause, Next/Previous Track, Channel and Page Up/Down,
   Volume Up/Down, Control Center, App Switcher, Sleep, Wake, Launch App, Launch App
   By ID
 
