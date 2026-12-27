@@ -51,6 +51,9 @@ local C4MiniApps = {
     GUIDE = "Menu",
     INFO = "Home",
     CANCEL = "Menu",
+    RECALL = "Back",
+    RECORD = "Do Nothing",
+    PVR = "Do Nothing",
     OFF = "Do Nothing",
     RED = "Do Nothing",
     GREEN = "Do Nothing",
@@ -59,6 +62,8 @@ local C4MiniApps = {
   },
   button_properties = {
     OFF = "On Power Off",
+    RECALL = "PREV Button",
+    PVR = "DVR Button",
     RED = "Red Button",
     GREEN = "Green Button",
     YELLOW = "Yellow Button",
@@ -855,9 +860,17 @@ C4MiniApps.BUTTON_CHOICES = {
 C4MiniApps.REMOTE_COMMANDS = {
   UP = "UP", DOWN = "DOWN", LEFT = "LEFT", RIGHT = "RIGHT",
   SELECT = "SELECT", ENTER = "SELECT", MENU = "MENU", BACK = "MENU", HOME = "HOME", GUIDE = "GUIDE",
-  PLAY = "PLAY_PAUSE", PAUSE = "PLAY_PAUSE", PLAY_PAUSE = "PLAY_PAUSE", STOP = "PLAY_PAUSE",
+  PLAY_PAUSE = "PLAY_PAUSE",
   SKIP_FWD = "RIGHT", SKIP_REV = "LEFT",
+  SCAN_FWD = "RIGHT", SCAN_REV = "LEFT",
+  PULSE_CH_UP = "CHANNEL_UP", PULSE_CH_DOWN = "CHANNEL_DOWN",
+  CH_UP = "CHANNEL_UP", CH_DOWN = "CHANNEL_DOWN",
+  PAGE_UP = "PAGE_UP", PAGE_DOWN = "PAGE_DOWN",
 }
+
+-- The PLAY_PAUSE button toggles, so a PLAY while playing would pause. These don't.
+-- tvOS has no stop, so STOP pauses.
+C4MiniApps.MEDIA_COMMANDS = { PLAY = "PLAY", PAUSE = "PAUSE", STOP = "PAUSE" }
 
 -- Returns the HID button and whether a property decided it, "Do Nothing" included.
 function C4MiniApps.mapped_button(command)
@@ -925,6 +938,14 @@ function C4MiniApps.handle_proxy_command(binding_id, command, params)
 
   if command == "ON" then return C4MiniApps.room_on() end
   if command == "OFF" then return C4MiniApps.room_off(action) end
+
+  local media_command = C4MiniApps.MEDIA_COMMANDS[command]
+  if media_command then
+    if action == "up" then return nil end
+    C4Driver.ensure_companion_client_if_paired()
+    C4Driver.ensure_airplay_monitor_for_room("remote command")
+    return { Companion.media_control(media_command) }
+  end
 
   local hid, decided = C4MiniApps.mapped_button(command)
   if not decided then hid = C4MiniApps.REMOTE_COMMANDS[command] end

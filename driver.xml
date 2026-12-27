@@ -786,6 +786,51 @@
                 <readonly>false</readonly>
             </property>
             <property>
+                <name>PREV Button</name>
+                <type>LIST</type>
+                <items>
+                    <item>Home</item>
+                    <item>Menu</item>
+                    <item>Back</item>
+                    <item>Guide</item>
+                    <item>Select</item>
+                    <item>Play/Pause</item>
+                    <item>Do Nothing</item>
+                </items>
+                <default>Back</default>
+                <readonly>false</readonly>
+            </property>
+            <property>
+                <name>RECORD Button</name>
+                <type>LIST</type>
+                <items>
+                    <item>Home</item>
+                    <item>Menu</item>
+                    <item>Back</item>
+                    <item>Guide</item>
+                    <item>Select</item>
+                    <item>Play/Pause</item>
+                    <item>Do Nothing</item>
+                </items>
+                <default>Do Nothing</default>
+                <readonly>false</readonly>
+            </property>
+            <property>
+                <name>DVR Button</name>
+                <type>LIST</type>
+                <items>
+                    <item>Home</item>
+                    <item>Menu</item>
+                    <item>Back</item>
+                    <item>Guide</item>
+                    <item>Select</item>
+                    <item>Play/Pause</item>
+                    <item>Do Nothing</item>
+                </items>
+                <default>Do Nothing</default>
+                <readonly>false</readonly>
+            </property>
+            <property>
                 <name>Red Button</name>
                 <type>LIST</type>
                 <items>

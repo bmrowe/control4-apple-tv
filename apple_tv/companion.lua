@@ -509,6 +509,14 @@ function Companion.button(name, state, options)
   }, 2, options)
 end
 
+local MEDIA_CONTROL_COMMANDS = { PLAY = 1, PAUSE = 2 }
+
+function Companion.media_control(name, options)
+  local command = MEDIA_CONTROL_COMMANDS[name]
+  assert(command, "unsupported media control command: " .. tostring(name))
+  return Companion.send_opack("_mcc", { _mcc = command }, 2, options)
+end
+
 function Companion.button_action(name, action, options)
   action = string.lower(tostring(action or "single"))
   if action == "singletap" or action == "tap" or action == "single" or action == "" then

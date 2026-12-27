@@ -4337,6 +4337,82 @@ function tests.remote_passthrough_uses_configurable_button_mapping()
   Properties = old_properties
 end
 
+function tests.prev_button_goes_back_unless_remapped()
+  local old_properties = Properties
+  local function pressed()
+    Driver.Companion.sent_messages = {}
+    ReceivedFromProxy(5001, "RECALL", { ROOM_ID = "10" })
+    return Driver.Companion.sent_messages
+  end
+
+  Properties = {}
+  local sent = pressed()
+  assert_eq(#sent, 2, "prev sends a tap")
+  assert_eq(sent[1]._c._hidC, 5, "prev defaults to back")
+  assert_eq(sent[1]._c._hBtS, 1, "prev press")
+  assert_eq(sent[2]._c._hBtS, 2, "prev release")
+
+  Properties = { ["PREV Button"] = "Home" }
+  assert_eq(pressed()[1]._c._hidC, 7, "prev remapped to home")
+
+  Properties = { ["PREV Button"] = "Do Nothing" }
+  assert_eq(#pressed(), 0, "prev can be turned off")
+
+  Properties = old_properties
+end
+
+function tests.record_and_dvr_do_nothing_until_mapped()
+  local old_properties = Properties
+  for command, property in pairs({ RECORD = "RECORD Button", PVR = "DVR Button" }) do
+    Properties = {}
+    Driver.Companion.sent_messages = {}
+    ReceivedFromProxy(5001, command, {})
+    assert_eq(#Driver.Companion.sent_messages, 0, command .. " does nothing by default")
+    Properties = { [property] = "Home" }
+    ReceivedFromProxy(5001, command, {})
+    assert_eq(Driver.Companion.sent_messages[1]._c._hidC, 7, command .. " remapped to home")
+  end
+  Properties = old_properties
+end
+
+function tests.transport_channel_and_page_buttons_send_hid_commands()
+  local cases = {
+    SCAN_REV = 3, SKIP_REV = 3, SCAN_FWD = 4, SKIP_FWD = 4,
+    PULSE_CH_UP = 15, PULSE_CH_DOWN = 16, PAGE_UP = 18, PAGE_DOWN = 19,
+  }
+  for command, hid in pairs(cases) do
+    Driver.Companion.sent_messages = {}
+    ReceivedFromProxy(5001, command, { ROOM_ID = "10" })
+    assert_eq(#Driver.Companion.sent_messages, 2, command .. " sends a tap")
+    assert_eq(Driver.Companion.sent_messages[1]._c._hidC, hid, command .. " hid")
+  end
+
+  for command, hid in pairs({ SCAN_REV = 3, SCAN_FWD = 4, CH_UP = 15, CH_DOWN = 16 }) do
+    Driver.Companion.sent_messages = {}
+    ReceivedFromProxy(5001, "START_" .. command, {})
+    assert_eq(#Driver.Companion.sent_messages, 1, command .. " stays down while held")
+    ReceivedFromProxy(5001, "STOP_" .. command, {})
+    assert_eq(#Driver.Companion.sent_messages, 2, command .. " released")
+    assert_eq(Driver.Companion.sent_messages[1]._c._hidC, hid, command .. " held hid")
+    assert_eq(Driver.Companion.sent_messages[2]._c._hBtS, 2, command .. " release state")
+  end
+end
+
+function tests.play_pause_and_stop_do_not_toggle()
+  for command, code in pairs({ PLAY = 1, PAUSE = 2, STOP = 2 }) do
+    Driver.Companion.sent_messages = {}
+    ReceivedFromProxy(5001, command, { BEGIN = "1" })
+    ReceivedFromProxy(5001, "END_" .. command, { DURATION = "200" })
+    assert_eq(#Driver.Companion.sent_messages, 1, command .. " is sent once per press")
+    assert_table_has(Driver.Companion.sent_messages[1], "_i", "_mcc")
+    assert_eq(Driver.Companion.sent_messages[1]._c._mcc, code, command .. " code")
+  end
+
+  Driver.Companion.sent_messages = {}
+  ReceivedFromProxy(5001, "PLAY_PAUSE", {})
+  assert_eq(Driver.Companion.sent_messages[1]._c._hidC, 14, "play/pause still toggles")
+end
+
 function tests.remote_passthrough_uses_power_off_mapping()
   local old_properties = Properties
   local old_monitor_enabled = Driver.AirPlay.monitor_enabled
@@ -6642,7 +6718,7 @@ function tests.msp_remote_keys_and_transport_reach_the_apple_tv()
     ReceivedFromProxy(5001, "UP", {})
     ReceivedFromProxy(5001, "START_DOWN", {})
     ReceivedFromProxy(5001, "STOP_DOWN", {})
-    ReceivedFromProxy(5001, "PAUSE", { NAVID = "nav1", SEQ = "9" })
+    ReceivedFromProxy(5001, "PLAY_PAUSE", { NAVID = "nav1", SEQ = "9" })
     ReceivedFromProxy(5001, "SKIP_FWD", {})
     ReceivedFromProxy(5002, "PASSTHROUGH", { PASSTHROUGH_COMMAND = "LEFT" })
     assert_eq(table.concat(pressed, ","), "UP:nil,DOWN:down,DOWN:up,PLAY_PAUSE:nil,RIGHT:nil,LEFT:nil", "keys")
