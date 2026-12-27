@@ -942,6 +942,7 @@ function C4MiniApps.handle_proxy_command(binding_id, command, params)
   local media_command = C4MiniApps.MEDIA_COMMANDS[command]
   if media_command then
     if action == "up" then return nil end
+    C4Driver.release_held_button("another button pressed")
     C4Driver.ensure_companion_client_if_paired()
     C4Driver.ensure_airplay_monitor_for_room("remote command")
     return { Companion.media_control(media_command) }
