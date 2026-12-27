@@ -6590,6 +6590,36 @@ function tests.msp_now_playing_sends_queue_room_bars_and_dashboard()
   end)
 end
 
+function tests.msp_unfilled_bundle_id_is_not_shown()
+  local PB = Driver.PB
+  local function state_message(name)
+    local client = PB.field_string(2, "$(PRODUCT_BUNDLE_IDENTIFIER)") .. (name and PB.field_string(7, name) or "")
+    local state = PB.field_varint(6, 2) .. PB.field_message(9, PB.field_message(2, client))
+    return PB.field_varint(1, 4) .. PB.field_message(9, state)
+  end
+  with_msp_c4(function(_, sent, events)
+    local function receive(message)
+      Driver.C4Driver.handle_airplay_mrp_update(PB.extract_protocol_update(message))
+    end
+    Driver.C4Driver.handle_airplay_mrp_update({ title = "Pilot", playback_state = 1 })
+
+    receive(state_message())
+    local bars = sent("UPDATE_MEDIA_INFO", 5001)
+    assert_eq(bars[#bars].params.LINE1, "Apple TV", "unnamed app shows as Apple TV")
+    assert_eq(bars[#bars].params.LINE2, "", "no subtitle")
+    local queue = events("QueueChanged")
+    assert(queue[#queue].EVTARGS:find("<Title>Apple TV</Title><SubTitle></SubTitle>", 1, true), "queue title")
+    assert_eq(Properties["Current App"], "", "current app is blank")
+    assert_eq(Properties["Now Playing"], "", "the last app's title is cleared")
+    assert_eq(Properties["Play State"], "Paused", "play state still updates")
+
+    receive(state_message("Some App"))
+    bars = sent("UPDATE_MEDIA_INFO", 5001)
+    assert_eq(bars[#bars].params.LINE1, "Some App", "the app's own name is used")
+    assert_eq(Properties["Current App"], "Some App", "current app name")
+  end)
+end
+
 function tests.msp_get_queue_answers_the_asking_navigator()
   with_msp_c4(function(env, sent, events)
     Driver.Companion.now_playing = { title = "Song", artist = "Band", artwork_url = "https://x/y.jpg" }
