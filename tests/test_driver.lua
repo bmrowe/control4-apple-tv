@@ -4413,6 +4413,18 @@ function tests.play_pause_and_stop_do_not_toggle()
   assert_eq(Driver.Companion.sent_messages[1]._c._hidC, 14, "play/pause still toggles")
 end
 
+function tests.play_releases_a_held_button_first()
+  Driver.Companion.sent_messages = {}
+  ReceivedFromProxy(5001, "START_SCAN_FWD", {})
+  ReceivedFromProxy(5001, "PLAY", { BEGIN = "1" })
+  ReceivedFromProxy(5001, "STOP_SCAN_FWD", {})
+  local sent = Driver.Companion.sent_messages
+  assert_eq(#sent, 3, "press, release, play, and no second release")
+  assert_eq(sent[2]._c._hidC, 4, "fast forward released")
+  assert_eq(sent[2]._c._hBtS, 2, "release state")
+  assert_eq(sent[3]._c._mcc, 1, "then play")
+end
+
 function tests.remote_passthrough_uses_power_off_mapping()
   local old_properties = Properties
   local old_monitor_enabled = Driver.AirPlay.monitor_enabled
