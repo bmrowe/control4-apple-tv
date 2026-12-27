@@ -385,6 +385,12 @@ function PB.extract_protocol_update(message)
     if not client then return end
     local bundle = PB.string_field(client, 2)
     local name = PB.string_field(client, 7)
+    -- Some apps ship with their bundle id left as "$(PRODUCT_BUNDLE_IDENTIFIER)".
+    -- A blank name still replaces the last app, and shows as "Apple TV".
+    if bundle and bundle:match("^%$%(.*%)$") then
+      bundle = nil
+      update.app_name = ""
+    end
     if bundle and bundle ~= "" then update.app_bundle = bundle end
     if name and name ~= "" then update.app_name = name end
   end
