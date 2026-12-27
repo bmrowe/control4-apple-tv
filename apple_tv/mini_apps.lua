@@ -935,6 +935,10 @@ function C4MiniApps.handle_proxy_command(binding_id, command, params)
   if command == "ON" then return C4MiniApps.room_on() end
   if command == "OFF" then return C4MiniApps.room_off(action) end
 
+  if (command == "PLAY" or command == "PAUSE") and Properties and Properties["Play and Pause Buttons"] == "Toggle" then
+    command = "PLAY_PAUSE"
+  end
+
   local media_command = C4MiniApps.MEDIA_COMMANDS[command]
   if media_command then
     if C4Driver.repair_key(nil, action) or action == "up" then return nil end

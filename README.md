@@ -71,8 +71,10 @@ properties. PREV is Back by default; RECORD, DVR, colour and custom buttons do n
 you pick something. Custom buttons can also open Control Center or the App Switcher,
 or change track.
 
-Play and pause are separate: play never pauses. Stop pauses, as tvOS has no stop. Skip,
-rewind and fast forward use the app's own controls when it has them, and press left and right
+By default, Play and Pause send separate commands. Set `Play and Pause Buttons` to
+`Toggle` to make either button switch between playing and paused. Stop always pauses.
+
+Skip, rewind and fast forward use the app's own controls when it has them, and press left and right
 when it doesn't. `Skip Time` sets the seconds to skip (15 by default; 0 always presses left
 and right). Hold rewind or fast forward to keep going; a quick press skips.
 

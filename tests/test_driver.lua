@@ -4372,6 +4372,31 @@ function tests.play_releases_a_held_button_first()
   assert_eq(sent[3]._c._mcc, 1, "then play")
 end
 
+function tests.play_and_pause_buttons_can_both_toggle()
+  local old_properties = Properties
+  Properties = { ["Play and Pause Buttons"] = "Toggle" }
+  for _, command in ipairs({ "PLAY", "PAUSE" }) do
+    Driver.Companion.sent_messages = {}
+    ReceivedFromProxy(5001, command, { BEGIN = "1" })
+    ReceivedFromProxy(5001, "END_" .. command, { DURATION = "200" })
+    local sent = Driver.Companion.sent_messages
+    assert_eq(#sent, 2, command .. " sends one toggle")
+    assert_eq(sent[1]._c._hidC, 14, command .. " uses play/pause")
+    assert_eq(sent[1]._c._hBtS, 1, command .. " press")
+    assert_eq(sent[2]._c._hBtS, 2, command .. " release")
+  end
+
+  Driver.Companion.sent_messages = {}
+  ReceivedFromProxy(5001, "STOP", {})
+  assert_eq(Driver.Companion.sent_messages[1]._c._mcc, 2, "stop still pauses")
+
+  Properties["Play and Pause Buttons"] = "Separate"
+  Driver.Companion.sent_messages = {}
+  ReceivedFromProxy(5001, "PLAY", {})
+  assert_eq(Driver.Companion.sent_messages[1]._c._mcc, 1, "switching back restores discrete play")
+  Properties = old_properties
+end
+
 function tests.remote_passthrough_uses_power_off_mapping()
   local old_properties = Properties
   local old_monitor_enabled = Driver.AirPlay.monitor_enabled
