@@ -66,7 +66,11 @@ Video and others).
 Navigator long presses and keypad press/release hold the button down on the Apple TV
 until it's released, so scrubbing and context menus work. If a release never arrives,
 the button is released after `Max Hold Time` and `Hold Timed Out` fires. The MENU,
-GUIDE, INFO, CANCEL and colour buttons can be remapped in properties.
+GUIDE, INFO, CANCEL, PREV, RECORD, DVR and colour buttons can be remapped in properties.
+PREV is Back by default; RECORD and DVR do nothing until you pick something.
+
+Play and pause are separate: play never pauses. Stop pauses, as tvOS has no stop. Rewind
+and fast forward press left and right, as the skip buttons do, and can be held.
 
 ## Programming
 

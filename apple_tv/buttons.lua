@@ -138,7 +138,7 @@ function C4Driver.send_remote_button(hid, action, hold)
 end
 
 -- Device Specific Commands, for buttons Control4 never routes as proxy commands
--- (CONTROL4, PREV) and for programming that has no remote behind it.
+-- (CONTROL4) and for programming that has no remote behind it.
 C4Driver.remote_buttons = {
   ["Home"] = { "HOME" },
   ["Menu"] = { "MENU" },
