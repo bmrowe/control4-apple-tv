@@ -1,5 +1,3 @@
--- Companion state, requests, app matching and buttons.
-
 local Log = require("apple_tv.shared").Log
 local codecs = require("apple_tv.codecs")
 local CompanionFrame, OPACK = codecs.CompanionFrame, codecs.OPACK
@@ -8,18 +6,12 @@ local Companion = {
   state = "DISCONNECTED",
   port = 49153,
   tx = 0,
-  -- Test observability seam; off by default so the controller holds no
-  -- request objects resident for it.
   record_history = false,
   sent_messages = {},
   sent_messages_max = 100,
   pending_commands_max = 50,
-  -- Bounds one frame, not one read. Kept modest because the receive accumulator
-  -- is a plain string concat, so a large ceiling costs quadratic copying.
   max_frame_bytes = 262144,
   watchdog_interval_ms = 60000,
-  -- Applies only before the session carries commands; after that silence is
-  -- normal and the keepalive governs.
   watchdog_stale_ms = 90000,
   keepalive_idle_ms = 120000,
   -- Not a multiple of watchdog_interval_ms: on the tick boundary detection
@@ -30,13 +22,8 @@ local Companion = {
   app_list = {},
   current_app = nil,
   now_playing = {},
-  -- Bumped per ACTIVE session. A confirm/retry from an older generation is
-  -- stale (a reconnect happened) and is dropped.
   session_generation = 0,
-  -- A flag rather than a queued HID command: queued commands survive
-  -- reconnects, so an unreachable Apple TV would replay the tap later.
   menu_tap_on_select_pending = false,
-  -- ON arrives several times per user action (room select plus source select).
   menu_tap_debounce_ms = 3000,
   menu_tap_last_at_ms = nil,
   menu_tap_grace_ms = 250,
@@ -45,7 +32,6 @@ local Companion = {
   -- needs a real delay rather than a second tap.
   hold_timer = "AppleTV_hid_hold",
   hold_ms = 1000,
-  -- A Navigator long press or keypad press holds until its release arrives.
   held_button = nil,
   hold_release_timer = "AppleTV_hid_hold_release",
   attention_state = nil,
@@ -178,8 +164,6 @@ end
 function Companion.launch_app(bundle_id_or_url, options)
   assert(type(bundle_id_or_url) == "string" and bundle_id_or_url ~= "", "bundle id or URL required")
   local key = string.match(bundle_id_or_url, "^[%a][%w+.-]*:") and "_urlS" or "_bundleID"
-  -- Published only once the launch is confirmed, so an abandoned launch never
-  -- leaves the property claiming an app that never came up.
   return Companion.send_opack("_launchApp", { [key] = bundle_id_or_url }, 2, options)
 end
 
@@ -247,24 +231,18 @@ function Companion.looks_like_launch_identifier(value)
   return value:find(".", 1, true) ~= nil
 end
 
--- Plain containment is too blunt: "MLB TV" drags in the Apple "TV" app and
--- every launch turns ambiguous, so candidates are ranked rather than collected.
 function Companion.fuzzy_match_score(needle, candidate)
   if needle == "" or candidate == "" then return nil end
   if candidate == needle then return 400 end
 
   local at = candidate:find(needle, 1, true)
   if at then
-    -- "Max" in "HBO Max": the entry closest in length is the likeliest intent.
     return 300 - math.min(#candidate - #needle, 99) + (at == 1 and 1 or 0)
   end
 
   at = needle:find(candidate, 1, true)
   if at then
-    -- "MLB" for "MLB TV". Stubs and filler words carry no identity.
     if #candidate < 3 then return nil end
-    -- An entry that starts or ends the request carries its identity ("MLB" in
-    -- "MLB TV", "ESPN" in "WatchESPN"); one buried mid-request has to earn it.
     local anchored = at == 1 or needle:sub(-#candidate) == candidate
     if not anchored and #candidate * 2 < #needle then return nil end
     return 200 + math.min(#candidate, 99)
@@ -322,8 +300,6 @@ function Companion.find_app_by_exact_name(name, preferred_bundle_id)
   return choose_app_candidate(matches, normalized, preferred_bundle_id)
 end
 
--- com.espn.score_center and com.espn.ScoreCenter normalize alike, which is how
--- another platform's id can stand in for the Apple TV one.
 function Companion.find_app_by_bundle_id(bundle_id)
   local normalized = Companion.normalize_app_name(bundle_id)
   if normalized == "" then return nil end
@@ -347,8 +323,6 @@ function Companion.find_app_by_name(name, preferred_bundle_id)
   local normalized = Companion.normalize_app_name(name)
   if #normalized < 3 then return nil end
 
-  -- Prefixes are less surprising than containment: "MLB" is the leading
-  -- identity in "MLB TV", while the generic "TV" suffix is not.
   local prefix_matches = {}
   for _, app in ipairs(Companion.app_list_rows or {}) do
     local candidate = Companion.normalize_app_name(app.name)
@@ -413,7 +387,6 @@ function Companion.render_now_playing(now_playing)
   return table.concat(parts, " - ")
 end
 
--- One payload shape for all three: state 1 asleep, 2 screensaver, 3 awake, 4 Home screen.
 local ATTENTION_MESSAGES = { SystemStatus = true, TVSystemStatus = true, FetchAttentionState = true }
 
 function Companion.update_from_message(message)
@@ -459,7 +432,6 @@ function Companion.update_from_message(message)
       name = app_name or Companion.app_name_for_bundle(app_id) or app_id,
     }
     changed.current_app = true
-    -- A device report, not the value we set optimistically at launch time.
     changed.observed_app = app_id or app_name
   end
 
@@ -505,7 +477,6 @@ local HID_COMMANDS = {
   PAGE_DOWN = 19,
 }
 
--- Media commands that act as buttons: what to send on press and on release.
 local MEDIA_BUTTONS = {
   FAST_FORWARD = { 8, 9 },
   REWIND = { 10, 11 },
@@ -534,7 +505,6 @@ function Companion.media_control(name, options)
   return Companion.send_opack("_mcc", { _mcc = command }, 2, options)
 end
 
--- The Apple TV reports which media controls the current app offers.
 local MEDIA_FLAGS = { FAST_FORWARD = 0x10, REWIND = 0x20, SKIP_FORWARD = 0x200, SKIP_BACKWARD = 0x400 }
 
 function Companion.supports_media(name)

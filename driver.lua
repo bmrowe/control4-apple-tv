@@ -1,6 +1,3 @@
--- Control4 entry points: commands, properties, events and lifecycle. The work is
--- in apple_tv/, which also loads outside Control4 for the tests.
-
 -- An update can reload this file in the same Lua state; don't keep old modules.
 for name in pairs(package and package.loaded or {}) do
   if type(name) == "string" and name:find("^apple_tv%.") then package.loaded[name] = nil end
@@ -39,7 +36,6 @@ require("apple_tv.buttons")
 require("apple_tv.connection")
 require("apple_tv.repair")
 
--- EC: Composer action and command dispatch (DCP normalises spaces→underscores and handles LUA_ACTION)
 EC.LAUNCH_APP = function(params)
   params = params or {}
   local selection = params["Bundle ID or URL"]
@@ -48,7 +44,6 @@ EC.LAUNCH_APP = function(params)
     or ""
   return C4Driver.launch_app_selection(selection)
 end
--- Programming sends command <name> with spaces; handlers.lua turns them into underscores.
 EC.Launch_App = EC.LAUNCH_APP
 EC.LAUNCH_APP_BY_ID = EC.LAUNCH_APP
 EC.Launch_App_By_ID = EC.LAUNCH_APP
@@ -137,7 +132,6 @@ function C4Driver.refresh_project()
   if not Voice.enabled() then C4MiniApps.refresh_native_apple_tv_drivers() end
 end
 
--- Adding one device raises an event per item, so wait for them to settle.
 function C4Driver.schedule_project_refresh()
   if type(SetTimer) == "function" then
     SetTimer(C4Driver.project_refresh_timer, 2000, C4Driver.refresh_project)
@@ -168,7 +162,6 @@ function C4Driver.destroy()
   Log.debug("driver destroyed")
 end
 
--- OPC: Property change dispatch (DCP replaces spaces with underscores in the key)
 OPC.Pairing_PIN = function(value)
   if value and value ~= "" then
     if C4Driver.pairing_target == "companion" and Companion.client and
@@ -211,13 +204,11 @@ OPC.Apple_TV_Selector = function(value)
   Voice.activate(value)
 end
 
--- AppleBridge reports to the device it maps to a HAP remote.
 EC.ACTIVE = function(params) Voice.on_active(params or {}) end
 EC.NOT_ACTIVE = function() Voice.set_ptt_url("") end
 EC.AVAILABLE_CHANGED = function(params) Voice.on_available_changed(params) end
 EC.NOT_SUPPORTED = function() Log.error("AppleBridge: Apple TV voice is not supported on this controller") end
 
--- Voice Coordinator reads these to build the room's appletv voice target.
 UIR.GET_PTT_URL = function()
   if not Voice.enabled() then return "<PTT><URL></URL><Protocol></Protocol></PTT>" end
   return "<PTT><URL>" .. Voice.ptt_url .. "</URL><Protocol>Control4</Protocol></PTT>"
@@ -229,12 +220,10 @@ UIR.GET_VOICE_TARGET_TYPE = function()
   return "<TargetType>" .. (Voice.enabled() and "appletv" or "") .. "</TargetType>"
 end
 
--- OSE: System event dispatch (DCP parses the event name automatically)
 for _, name in ipairs(C4Driver.PROJECT_EVENTS) do
   OSE[name] = function() C4Driver.schedule_project_refresh() end
 end
 
--- RFP: Proxy command dispatch — route all proxy bindings to handle_proxy_command
 local function rfp_handler(idBinding, strCommand, tParams, args)
   if (idBinding == MSP.proxy or idBinding == MSP.switch) and C4Driver.media_service() then
     if idBinding == MSP.proxy then return MSP.proxy_command(strCommand, tParams, args) end
@@ -248,7 +237,6 @@ for _bid = 3101, 3125 do
   RFP[_bid] = rfp_handler
 end
 
--- OnDriver* lifecycle callbacks — DCP does not define these, so we keep them.
 function OnDriverInit(dit)
   C4Driver.init(dit)
 end
@@ -265,16 +253,12 @@ function OnDriverDestroyed(dit)
   C4Driver.destroy(dit)
 end
 
--- Composer Programming DYNAMIC_LIST params (OS 3.3+). Same entries as the
--- Actions-tab "Launch App" property, populated by Refresh App List.
 function GetCommandParamList(commandName, paramName)
   if (commandName == "Launch App" or commandName == "Launch_App" or commandName == "LAUNCH_APP")
       and (paramName == "Bundle ID or URL" or paramName == "BUNDLE_ID_OR_URL")
   then
     local rows = Companion.app_list_rows
     if not rows or #rows == 0 then
-      -- Hint rather than an empty dropdown. It carries no bundle id, so firing
-      -- it errors cleanly.
       return { "", "(no apps - run Refresh App List first)" }
     end
     return Companion.app_selector_items(rows)
@@ -309,7 +293,6 @@ function TestCondition(name, params)
   if params.LOGIC == "NOT_EQUAL" then return not result end
   return result
 end
-
 
 Driver.Log = Log
 Driver.Refused = Refused

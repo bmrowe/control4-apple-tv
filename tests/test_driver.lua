@@ -76,8 +76,6 @@ local function xor_bytes(a, b)
   return table.concat(out)
 end
 
-  -- Captured before any stubbing. With lua-openssl present the canned digests
-  -- are only a fallback, so a new self-test step cannot silently break the stub.
 local REAL_SHA512
 do
   local ok, openssl = pcall(require, "openssl")
@@ -237,7 +235,6 @@ local function make_fake_openssl(options)
         record("pkey.export:" .. tostring(format) .. ":" .. tostring(raw_flag))
         assert_eq(format, "der", "public export format")
         assert_eq(raw_flag, false, "public export raw flag")
-        -- Real lua-openssl returns SubjectPublicKeyInfo DER for X25519 (12-byte header + 32 bytes)
         return string.rep("\0", 12) .. raw
       end,
       verify = function(_, data, signature)
@@ -466,7 +463,6 @@ function tests.driver_version_comes_from_driver_xml()
   assert(ok, err)
 end
 
--- Fake C4 with just enough surface for MDNS.discover_service_info to run.
 local function with_mdns_c4(fn)
   local old_c4 = C4
   C4 = {
@@ -493,7 +489,6 @@ function tests.mdns_concurrent_discovery_queues_instead_of_dropping_callbacks()
     Driver.MDNS.discover_companion_port("192.0.2.20", function(port)
       fired[#fired + 1] = "companion:" .. tostring(port)
     end)
-    -- A second discovery arriving mid-flight must not steal the first one's slot.
     Driver.MDNS.discover_airplay_info("192.0.2.20", function(info)
       fired[#fired + 1] = "airplay:" .. tostring(info and info.port or "nil")
     end)
@@ -517,13 +512,11 @@ function tests.mdns_stalled_discovery_does_not_wedge_the_queue()
     Driver.MDNS.discover_companion_port("192.0.2.21", function(port)
       fired[#fired + 1] = "first:" .. tostring(port)
     end)
-    -- Simulate a discovery whose timeout timer never fired.
     Driver.MDNS.started_at_ms = Driver.MDNS.now_ms() - (Driver.MDNS.TIMEOUT_MS * 10)
 
     Driver.MDNS.discover_airplay_info("192.0.2.21", function(info)
       fired[#fired + 1] = "second:" .. tostring(info and info.port or "nil")
     end)
-    -- The stalled one is force-completed and the new one runs immediately.
     assert_eq(fired[1], "first:49153", "stalled discovery was completed, not orphaned")
     assert_eq(Driver.MDNS.in_flight, true, "new discovery took the slot")
     assert_eq(#Driver.MDNS.queue, 0, "new discovery did not have to queue")
@@ -538,13 +531,10 @@ function tests.mdns_queue_cap_answers_dropped_callers()
       Driver.MDNS.discover_companion_port("192.0.2.22", function() answered = answered + 1 end)
     end
     assert_eq(#Driver.MDNS.queue, Driver.MDNS.QUEUE_MAX, "queue capped")
-    -- Callers evicted by the cap still get an answer rather than hanging forever.
     assert_eq(answered, 2, "evicted callers were answered")
   end)
 end
 
--- handle_payload skips building the MRP description when debug is off. Its real
--- work (dispatching the update, the device-info bootstrap) must not depend on it.
 function tests.airplay_data_channel_dispatches_mrp_update_with_debug_off()
   local PB, BPlist = Driver.PB, Driver.BPlist
   local client = PB.field_string(2, "com.att.tv") .. PB.field_string(7, "DIRECTV")
@@ -572,8 +562,6 @@ function tests.airplay_data_channel_dispatches_mrp_update_with_debug_off()
 
   Driver.C4Driver.handle_airplay_mrp_update = function(update) seen = update end
 
-  -- Restore before asserting: a throw here would otherwise leave the stubbed
-  -- handler installed and break every later test.
   local ok, err = pcall(function()
     for _, debug_on in ipairs({ false, true }) do
       seen = nil
@@ -753,7 +741,6 @@ function tests.companion_pairing_errors_include_stage_and_code()
   assert(tostring(err):find("Companion Pair-Setup M4 error 2 (Authentication)", 1, true),
     "named Companion HAP error")
 end
-
 
 function tests.pair_verify_frames_match_pyatv_source_vectors()
   local public_key = bytes_range(0, 31)
@@ -947,8 +934,6 @@ function tests.openssl_crypto_self_test_uses_documented_call_shapes()
     end)
   end)
 
-  -- Only calls routed through load_openssl() are observable; the SRP/curve
-  -- bignums require openssl directly, so self_test covers the real powmod.
   assert_contains(fake.calls, "rand.bytes:32", "secure random call")
 end
 
@@ -1581,7 +1566,6 @@ function tests.airplay_control_client_runs_rtsp_tunnel_setup_probe()
   C4 = old_c4
 end
 
-
 function tests.execute_command_routes_driver_commands()
   local old_properties = Properties
   Properties = { ["Launch App"] = "", ["Current App"] = "" }
@@ -1590,8 +1574,6 @@ function tests.execute_command_routes_driver_commands()
   local launch = Driver.Companion.sent_messages[#Driver.Companion.sent_messages]
   assert_table_has(launch, "_i", "_launchApp")
   assert_table_has(launch._c, "_bundleID", "com.netflix.Netflix")
-  -- "Current App" is not set by issuing the launch; it is published only once
-  -- the launch is confirmed by an ack or a foreground event.
   assert_eq(Properties["Current App"], "", "current app not set until confirmation")
 
   ExecuteCommand("Launch App", { ["Bundle ID or URL"] = "https://www.netflix.com/title/80234304" })
@@ -1724,7 +1706,6 @@ function tests.get_command_param_list_hints_when_no_apps()
   local joined = table.concat(items, "\n")
   assert(joined:match("Refresh App List"), "hints toward Refresh App List when empty")
 
-  -- nil rows (never fetched) must not crash and must still hint
   Driver.Companion.app_list_rows = nil
   local items_nil = GetCommandParamList("Launch App", "Bundle ID or URL")
   assert(type(items_nil) == "table" and items_nil[2] ~= nil, "handles nil rows with hint")
@@ -1783,7 +1764,6 @@ local function menu_tap_env()
   Driver.Companion.client = client
   Driver.Companion.menu_tap_on_select_pending = false
   Driver.Companion.menu_tap_last_at_ms = nil
-  -- A flushed deferred launch would put a wake on the wire, read as a tap.
   local saved_deferred = Driver.Companion.launch.deferred
   Driver.Companion.launch.deferred = nil
 
@@ -2313,7 +2293,6 @@ function tests.driver_destroy_closes_client_and_cancels_timers()
   }
   Driver.AirPlay.monitor_enabled = true
 
-  -- Per-room handoff timers must be registered so teardown can find them.
   Driver.C4MiniApps.active_handoff_timers = {
     ["AppleTV_verify_native_handoff_42"] = true,
     ["AppleTV_verify_handoff_42"] = true,
@@ -2344,8 +2323,6 @@ function tests.driver_destroy_closes_client_and_cancels_timers()
   Driver.AirPlay.monitor_enabled = old_monitor_enabled
 end
 
--- The per-room verify timers used to be created without registering their names,
--- so cancel_driver_timers could never find them on destroy.
 function tests.handoff_verify_timers_are_registered_for_cancellation()
   local old_c4 = C4
   local old_set_timer = SetTimer
@@ -2725,7 +2702,6 @@ function tests.mini_app_launch_debounces_duplicate_switcher_burst()
   Driver.Companion.app_list_rows = old_app_rows
 end
 
--- Minimal SESSION_ACTIVE Companion client for the launch tests.
 local function launch_test_client(writes)
   writes = writes or {}
   local client = Driver.CompanionClient.new({
@@ -2746,7 +2722,6 @@ local function launch_test_client(writes)
   return client
 end
 
--- Fake timers in env.armed, fired via env.fire_last; restores what it touches.
 local function run_launch_test(fn)
   local saved = {
     C4 = C4,
@@ -2758,7 +2733,6 @@ local function run_launch_test(fn)
     sent = Driver.Companion.sent_messages,
     current_app = Driver.Companion.current_app,
     app_list = Driver.Companion.app_list,
-    -- Restored here so a failing assert cannot leak a stubbed clock.
     now_ms = Driver.C4Driver.now_ms,
     deferred = Driver.Companion.launch.deferred,
   }
@@ -2829,7 +2803,6 @@ function tests.launch_confirms_on_ack_and_never_retries()
 
     Driver.C4Driver.start_launch("com.netflix.Netflix")
     assert(Driver.Companion.launch.pending ~= nil, "launch is pending until confirmed")
-    -- The wake registers its own, so pick the launch's, not next()'s.
     local xid
     for id, pending in pairs(client.pending_responses) do
       if pending.identifier == "_launchApp" then xid = id end
@@ -2841,14 +2814,11 @@ function tests.launch_confirms_on_ack_and_never_retries()
     client.pending_responses[xid].on_response({})
     assert_eq(Driver.Companion.launch.pending, nil, "ack clears the pending launch")
 
-    -- A stale confirm timer firing afterward must not re-launch.
     env.fire_last()
     assert_eq(#writes, writes_before, "no resend after a confirmed launch")
   end)
 end
 
--- On a sleeping Apple TV the connect is refused and the session lands a few
--- hundred milliseconds later; the launch must survive that gap.
 function tests.launch_deferred_until_the_session_is_ready()
   run_launch_test(function()
     local old_now = Driver.C4Driver.now_ms
@@ -2884,7 +2854,6 @@ function tests.launch_deferred_until_the_session_is_ready()
   end)
 end
 
--- Short-lived on purpose: a later replay is what no_queue exists to prevent.
 function tests.deferred_launch_expires_and_is_dropped_on_room_off()
   run_launch_test(function()
     local old_now = Driver.C4Driver.now_ms
@@ -2916,7 +2885,6 @@ function tests.deferred_launch_expires_and_is_dropped_on_room_off()
   end)
 end
 
--- A sleeping Apple TV acks _launchApp without bringing the app up.
 function tests.launch_wakes_the_apple_tv_before_sending_the_launch()
   run_launch_test(function()
     local client = Driver.CompanionClient.new({
@@ -2953,7 +2921,6 @@ function tests.launch_wakes_the_apple_tv_before_sending_the_launch()
   end)
 end
 
--- As point-in-time as the launch: a later replay wakes a device left alone.
 function tests.launch_wake_is_not_queued_when_session_not_ready()
   run_launch_test(function()
     Driver.C4Driver.start_launch("com.netflix.Netflix")
@@ -2980,11 +2947,9 @@ end
 function tests.launch_superseded_by_external_app_change()
   run_launch_test(function(env)
     Driver.C4Driver.start_launch("com.netflix.Netflix")
-    -- Out-of-band jump (voice / remote) supersedes our pending launch.
     Driver.C4Driver.handle_companion_message({ _i = "CurrentApp", _c = { app_id = "com.google.ios.youtube" } })
     assert_eq(Driver.Companion.launch.pending, nil, "external app change abandons the pending launch")
 
-    -- The (now stale) confirm timer must not relaunch over the user's choice.
     env.fire_last()
     assert_eq(env.launch_count(), 1, "superseded launch is not retried")
   end)
@@ -2993,7 +2958,6 @@ end
 function tests.launch_superseded_via_airplay_mrp_channel()
   run_launch_test(function(env)
     Driver.C4Driver.start_launch("com.netflix.Netflix")
-    -- Same supersession, but the observation arrives on the AirPlay/MRP channel.
     Driver.C4Driver.handle_airplay_mrp_update({ app_bundle = "com.google.ios.youtube" })
     assert_eq(Driver.Companion.launch.pending, nil, "MRP app change abandons the pending launch")
     assert_eq(env.launch_count(), 1, "no relaunch after MRP supersession")
@@ -3005,11 +2969,11 @@ function tests.launch_retries_on_timeout_then_gives_up()
     Driver.C4Driver.start_launch("com.netflix.Netflix")
     assert_eq(env.launch_count(), 1, "one launch sent initially")
 
-    env.fire_last() -- confirm timeout -> retry (attempt 2)
+    env.fire_last()
     assert_eq(env.launch_count(), 2, "timeout triggers one bounded retry")
     assert(Driver.Companion.launch.pending ~= nil, "still pending after retry")
 
-    env.fire_last() -- second timeout -> give up (max_attempts reached)
+    env.fire_last()
     assert_eq(env.launch_count(), 2, "no third attempt beyond max_attempts")
     assert_eq(Driver.Companion.launch.pending, nil, "launch tracking cleared after giving up")
   end)
@@ -3032,7 +2996,6 @@ function tests.launch_is_not_resurrected_across_reconnect()
 
     Driver.Companion.session_generation = Driver.Companion.session_generation + 1
 
-    -- The confirm timer from the previous session fires late; it must not relaunch.
     env.fire_last()
     assert_eq(env.launch_count(), 1, "stale launch is dropped, not replayed after reconnect")
     assert_eq(Driver.Companion.launch.pending, nil, "stale launch tracking cleared")
@@ -3082,8 +3045,8 @@ function tests.abandoned_launch_leaves_current_app_untouched()
     Properties = { ["Current App"] = "com.apple.TVWatchList" }
 
     Driver.C4Driver.start_launch("com.netflix.Netflix")
-    env.fire_last() -- confirm timeout -> retry
-    env.fire_last() -- second timeout -> give up (abandoned)
+    env.fire_last()
+    env.fire_last()
 
     assert_eq(Driver.Companion.launch.pending, nil, "launch abandoned after max attempts")
     assert_eq(Properties["Current App"], "com.apple.TVWatchList",
@@ -3552,7 +3515,6 @@ function tests.native_handoff_uses_app_proxy_scoped_timer()
 
   local selected = Driver.C4MiniApps.select_native_apple_tv_after_launch(9102)
 
-  -- One timer per app proxy: rooms are not known until it fires.
   assert_eq(selected, true, "native handoff scheduled")
   assert_eq(#timers, 1, "single handoff timer armed")
   assert_contains(timers, "AppleTV_native_driver_handoff_9102", "app proxy handoff timer")
@@ -3621,8 +3583,6 @@ function tests.native_handoff_allows_passthrough_intermediate_selection()
   Driver.C4MiniApps.active_handoff_timers = old_timers
 end
 
--- CURRENT_SELECTED_DEVICE lags the SET_INPUT by ~50ms, so no room matches when
--- the handoff is scheduled.
 function tests.native_handoff_survives_room_variable_lag()
   local old_c4 = C4
   local old_properties = Properties
@@ -3635,7 +3595,6 @@ function tests.native_handoff_survives_room_variable_lag()
     ["After Mini App Launch"] = "Select Native Apple TV Driver",
     ["Native Apple TV Driver"] = "Apple TV Office [1106]",
   }
-  -- Room 260 is still reported on the previous source, not on app proxy 9102.
   Driver.C4MiniApps.room_sources = {
     [260] = 1234,
   }
@@ -3670,8 +3629,6 @@ function tests.native_handoff_survives_room_variable_lag()
 
   Driver.C4MiniApps.after_launch_selection(9102)
 
-  -- Nothing sent yet, and crucially the return-to-this-driver path must not
-  -- have claimed the launch.
   assert_eq(#selections, 0, "no selection before the handoff timer fires")
   assert_eq(scheduled["AppleTV_reselect_passthrough_9102"], nil, "passthrough reselect not armed")
   assert(scheduled["AppleTV_native_driver_handoff_9102"], "native handoff armed despite no room match")
@@ -3701,8 +3658,6 @@ function tests.native_handoff_ignores_unrelated_rooms_after_lag()
   Properties = {
     ["Native Apple TV Driver"] = "Apple TV Office [1106]",
   }
-  -- Room 261 sits on this driver's own proxy the whole time and was never part
-  -- of this launch; it must not be dragged to the native driver.
   Driver.C4MiniApps.room_sources = {
     [260] = 1234,
     [261] = 50010,
@@ -3795,7 +3750,6 @@ function tests.native_handoff_falls_back_to_driver_id_when_proxy_does_not_select
 
   local selected = Driver.C4MiniApps.select_native_apple_tv_after_launch(9102)
   timers["AppleTV_native_driver_handoff_9102"]()
-  -- The media proxy selection did not take; the room is still elsewhere.
   current_selected = 50010
   timers["AppleTV_verify_native_handoff_260"]()
 
@@ -4024,7 +3978,6 @@ function tests.mini_app_switcher_resolves_app_id_that_is_friendly_name()
 end
 
 function tests.opack_int64_encoding()
-  -- low32=1, high32=2 → little-endian bytes: 01 00 00 00 02 00 00 00
   local val = Driver.OPACK.int64(2, 1)
   local encoded = Driver.OPACK.encode(val)
   assert_eq(encoded:byte(1), 0x33, "int64 tag")
@@ -4108,7 +4061,6 @@ function tests.session_start_response_advances_to_session_active()
   }))))
   assert_eq(states[5], "SESSION_STARTING", "session starting after sequential startup responses")
 
-  -- Simulate _sessionStart response from Apple TV (_t=3 is Response)
   local remote_sid = 0xABCD1234
   local session_response = Driver.OPACK.encode(Driver.OPACK.dict({
     { "_t", 3 },
@@ -4231,7 +4183,6 @@ function tests.session_stop_sent_on_close()
   }))
   client:receive(Driver.CompanionFrame.encode(Driver.CompanionFrame.PV_NEXT, ack_payload))
 
-  -- Set remote_sid so _sessionStop is triggered on close
   client.session_remote_sid = 0xDEADBEEF
   client.session_local_sid = client.session_local_sid or 0x12345678
 
@@ -4260,12 +4211,8 @@ function tests.session_stop_sent_on_close()
   assert(saw_touch_stop, "_touchStop was written before close")
   assert(saw_ti_stop, "_tiStop was written before close")
   assert(stop_msg, "_sessionStop was written before close")
-  -- Verify the _sid was encoded as a 64-bit int (0x33 tag) by checking the raw payload bytes.
-  -- OPACK.decode returns a number for 0x33, not the int64 table; check encoded bytes directly.
   local payload = stop_frame.payload
   assert(payload:find("\x33", 1, true) ~= nil, "_sessionStop payload contains 0x33 int64 tag")
-  -- The 8 bytes after 0x33 are low32 LE then high32 LE.
-  -- Verify local_sid low byte appears (full byte-level check would require known local_sid).
   local sid_pos = payload:find("\x33", 1, true)
   local low0  = payload:byte(sid_pos + 1)
   local low1  = payload:byte(sid_pos + 2)
@@ -4725,9 +4672,9 @@ function tests.mrp_state_reads_times_artwork_and_the_playing_item()
   local playing = PB.field_string(1, "item-7") .. PB.field_message(2, table.concat({
     PB.field_string(1, "Pilot"),
     PB.field_varint(27, 1),
-    double(14, "0000000000209c40"),  -- 1800.0
-    double(35, "0000000000404540"),  -- 42.5
-    float(39, "0000803f"),           -- 1.0
+    double(14, "0000000000209c40"),
+    double(35, "0000000000404540"),
+    float(39, "0000803f"),
     PB.field_string(63, "A Show"),
     PB.field_varint(64, 2),
     PB.field_string(80, "https://is1.mzstatic.com/image/thumb/x/{w}x{h}{c}.{f}"),
@@ -4995,7 +4942,7 @@ end
 
 function tests.voice_build_activates_through_applebridge_and_answers_voice_coordinator()
   with_voice_c4("True", function(env, Voice)
-    local url = "c4vc://3154225226@192.168.1.85:9251/"
+    local url = "c4vc://1234567890@192.0.2.10:9251/"
     PersistData.CurAppleTV = "Den [2]"
     Voice.init()
     assert_eq(env.variables["AppleTV Status"], "Not Activated: No IR Configured", "starts not activated")
@@ -5214,8 +5161,6 @@ function tests.connection_state_also_publishes_companion_state()
   Properties = old_properties
 end
 
--- Restores globals through a pcall so a failing assertion cannot leak
--- Companion.client or a frozen clock into later tests.
 local function with_watchdog_client(state, fields, body)
   local saved = {
     properties = Properties,
@@ -5241,7 +5186,6 @@ local function with_watchdog_client(state, fields, body)
     env.connects = env.connects + 1
     self.connecting = true
   end
-  -- The watchdog's decision is under test; send_keepalive is covered below.
   client.send_keepalive = function(self)
     env.keepalives = env.keepalives + 1
     self.keepalive_sent_at_ms = Driver.C4Driver.now_ms()
@@ -5682,8 +5626,6 @@ local RFC8439_CHACHA20 = {
     "5af90bbf74a35be6b40b8eedf2785e42874d",
 }
 
--- Runs fn with the keystream backend re-resolved against `openssl_module`
--- (nil = whatever require finds), restoring both afterwards.
 local function with_chacha_backend(openssl_module, fn)
   local C = Driver.ChaCha20Poly1305Pure
   local saved_native, saved_tag, saved_min = C._native, C._tag, C.NATIVE_TAG_MIN_BYTES
@@ -5859,8 +5801,6 @@ local function flip_byte(s, i)
   return s:sub(1, i - 1) .. string.char((s:byte(i) + 1) % 256) .. s:sub(i + 1)
 end
 
--- Runs fn with the Ed25519 backend re-resolved against `openssl_module`
--- (nil = whatever require finds), restoring it and the key cache afterwards.
 local function with_ed25519_backend(openssl_module, fn)
   local O = Driver.OpenSSLCrypto
   local saved_native, saved_module, saved_cache = O._ed25519_native, package.loaded.openssl, O.ed25519_private_key_cache
@@ -5871,7 +5811,6 @@ local function with_ed25519_backend(openssl_module, fn)
   if not ok then error(err, 0) end
 end
 
--- lua-openssl lookalike that knows RFC 8032 tests 1 and 2 by their DER keys.
 local function ed25519_stub_openssl(calls)
   local B = Driver.Bytes
   local pkcs8, spki = B.from_hex("302e020100300506032b657004220420"), B.from_hex("302a300506032b6570032100")
@@ -5979,8 +5918,6 @@ function tests.ed25519_falls_back_to_lua_when_native_is_broken()
   if not ok then error(err, 0) end
 end
 
--- Runs fn with the HMAC backend re-resolved against `openssl_module`
--- (nil = whatever require finds), restoring both afterwards.
 local function with_hmac_backend(openssl_module, fn)
   local O = Driver.OpenSSLCrypto
   local saved_native, saved_module = O._hmac_native, package.loaded.openssl
@@ -6000,7 +5937,6 @@ local HMAC_SHA512_ANSWERS = {
     "b52a8c31ddcde5a3a2eee183c2b34cb91f85e64ddbc325f7692b199473579c58",
 }
 
--- lua-openssl lookalike whose one-shot hmac knows HMAC_SHA512_ANSWERS.
 local function hmac_stub_openssl(state)
   return { hmac = { hmac = function(alg, data, key, raw)
     assert_eq(alg, "sha512", "hmac digest name")
@@ -6030,11 +5966,9 @@ function tests.hmac_rejects_native_backend_that_fails_known_answers()
     {},
     { hmac = {} },
     { hmac = { hmac = function() error("unsupported digest") end } },
-    -- Ignores raw and returns hex, as lua-openssl does without the flag.
     { hmac = { hmac = function(_, data, key)
       return HMAC_SHA512_ANSWERS[key .. "|" .. data] or string.rep("0", 128)
     end } },
-    -- Right for RFC 4231 but wrong for an empty key.
     { hmac = { hmac = function(_, data, key)
       if key == "" then return string.rep("\0", 64) end
       return B.from_hex(HMAC_SHA512_ANSWERS[key .. "|" .. data])
@@ -6118,9 +6052,9 @@ local function x25519_peers()
   local peers, seed = {
     B.from_hex("de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f"),
     X.BASE_POINT,
-    string.char(2) .. string.rep("\0", 31),                    -- twist
-    string.rep("\0", 32), string.char(1) .. string.rep("\0", 31), -- low order
-    string.rep("\255", 32),                                     -- non-canonical
+    string.char(2) .. string.rep("\0", 31),
+    string.rep("\0", 32), string.char(1) .. string.rep("\0", 31),
+    string.rep("\255", 32),
   }, 99
   local function blob()
     local t = {}
@@ -6182,7 +6116,6 @@ function tests.x25519_falls_back_when_native_misbehaves()
   end)
 end
 
--- Swaps the pure-Lua curve entry points for ones that fail loudly.
 local function with_pure_curves_forbidden(fn)
   local X, E = Driver.X25519Pure, Driver.Ed25519Pure
   local saved = { X.mul, E.public_key_from_private, E.sign_expanded, E.verify }
@@ -6292,12 +6225,10 @@ function tests.crypto_random_bytes_requires_provider()
 end
 
 function tests.opack_array_encode_decode()
-  -- Encode an array with 3 elements
   local arr = Driver.OPACK.array({1, "hello", true})
   local encoded = Driver.OPACK.encode(arr)
   assert_eq(encoded:byte(1), 0xD3, "array tag for 3 elements")
 
-  -- Round-trip via decode
   local decoded = Driver.OPACK.decode(encoded)
   assert(type(decoded) == "table", "decoded array is a table")
   assert_eq(#decoded, 3, "decoded array length")
@@ -6305,13 +6236,11 @@ function tests.opack_array_encode_decode()
   assert_eq(decoded[2], "hello", "array element 2")
   assert_eq(decoded[3], true, "array element 3")
 
-  -- Empty array
   local empty = Driver.OPACK.encode(Driver.OPACK.array({}))
   assert_eq(empty:byte(1), 0xD0, "empty array tag")
   local decoded_empty = Driver.OPACK.decode(empty)
   assert_eq(#decoded_empty, 0, "decoded empty array length")
 
-  -- Array inside dict (as Apple TV uses for app list responses)
   local dict_with_array = Driver.OPACK.dict({
     { "apps", Driver.OPACK.array({"com.netflix.Netflix", "com.apple.TVShows"}) },
   })
@@ -6332,7 +6261,6 @@ end
 
 function tests.opack_references_keep_types_distinct_and_positions_stable()
   local O, B = Driver.OPACK, Driver.Bytes
-  -- string "ab", bytes "ab", int 300, duplicate "ab", then refs to slots 0..2
   local encoded = B.from_hex("d7" .. "426162" .. "726162" .. "312c01" .. "426162" .. "a0a1a2")
   local d = O.decode(encoded)
   assert_eq(d[1], "ab", "string literal")
@@ -6343,7 +6271,6 @@ function tests.opack_references_keep_types_distinct_and_positions_stable()
   assert_eq(d[6].__opack_type, "bytes", "ref 1 stays bytes, not the equal string")
   assert_eq(d[7], 300, "ref 2 is the int")
 
-  -- 40 unique strings, then two-byte references (0xC1) past the 33 short slots
   local parts, values = { "df" }, {}
   for i = 1, 40 do
     values[i] = string.format("s%02d", i)
@@ -6426,10 +6353,7 @@ function tests.opack_float_decode()
   assert_eq(decoded[2], decoded[1], "float object reference")
 end
 
-
 function tests.pair_setup_m1_to_m6_with_mock_crypto()
-  -- Full M1→M6 flow with injected crypto.
-  -- The SRP computation is bypassed: mock returns pre-cooked A, K, M1 values.
   local FAKE_PRIVATE = string.rep("\xAB", 32)
   local FAKE_PUBLIC  = string.rep("\xCD", 32)
   local FAKE_A      = string.rep("\xAA", 384)
@@ -6445,7 +6369,6 @@ function tests.pair_setup_m1_to_m6_with_mock_crypto()
   local pair_setup_nonces = {}
   local transport = { Write = function(_, d) writes[#writes + 1] = d end }
 
-  -- Pre-seeded SRP mock: override crypto-dependent functions to avoid openssl dependency
   local orig_compute_x            = Driver.SRP.compute_x
   local orig_compute_A            = Driver.SRP.compute_A
   local orig_compute_u            = Driver.SRP.compute_u
@@ -6486,7 +6409,6 @@ function tests.pair_setup_m1_to_m6_with_mock_crypto()
     on_state = function(s) states[#states + 1] = s end,
   })
 
-  -- M1: connect and start pairing
   client:connect("127.0.0.1", 49153)
   client:start_pair_setup()
   assert_eq(client.state, "PAIR_SETUP_M1_SENT", "state after M1")
@@ -6494,17 +6416,15 @@ function tests.pair_setup_m1_to_m6_with_mock_crypto()
   local m1_frame = Driver.CompanionFrame.try_decode(writes[1])
   assert_eq(m1_frame.frame_type, Driver.CompanionFrame.PS_START, "M1 is PS_START")
 
-  -- M2: Apple TV responds with salt + B. Hardware uses PS_NEXT here.
   local m2_tlv = Driver.TLV8.encode_ordered({
-    { 6, string.char(0x02) },  -- SeqNo = M2
-    { 2, FAKE_SALT },          -- Salt
-    { 3, FAKE_B },             -- PublicKey = B
+    { 6, string.char(0x02) },
+    { 2, FAKE_SALT },
+    { 3, FAKE_B },
   })
   local m2_payload = Driver.OPACK.encode(Driver.OPACK.dict({ { "_pd", Driver.OPACK.bytes(m2_tlv) } }))
   client:receive(Driver.CompanionFrame.encode(Driver.CompanionFrame.PS_NEXT, m2_payload))
   assert_eq(client.state, "PAIR_SETUP_AWAITING_PIN", "state after M2")
 
-  -- PIN submission → M3
   client:pair_setup_submit_pin("1234")
   assert_eq(client.state, "PAIR_SETUP_M3_SENT", "state after M3")
   local m3_frame = Driver.CompanionFrame.try_decode(writes[2])
@@ -6514,14 +6434,12 @@ function tests.pair_setup_m1_to_m6_with_mock_crypto()
   assert_eq(m3_tlv[3], FAKE_A, "M3 contains A")
   assert_eq(m3_tlv[4], FAKE_M1, "M3 contains M1 proof")
 
-  -- M4: Apple TV proves it knows verifier
   local m4_tlv = Driver.TLV8.encode_ordered({
-    { 6, string.char(0x04) },  -- SeqNo = M4
-    { 4, FAKE_M2 },            -- Proof = M2
+    { 6, string.char(0x04) },
+    { 4, FAKE_M2 },
   })
   local m4_payload = Driver.OPACK.encode(Driver.OPACK.dict({ { "_pd", Driver.OPACK.bytes(m4_tlv) } }))
   client:receive(Driver.CompanionFrame.encode(Driver.CompanionFrame.PS_NEXT, m4_payload))
-  -- After M4, driver auto-sends M5
   assert_eq(client.state, "PAIR_SETUP_M5_SENT", "state after M4→M5")
   local m5_frame = Driver.CompanionFrame.try_decode(writes[3])
   assert_eq(m5_frame.frame_type, Driver.CompanionFrame.PS_NEXT, "M5 is PS_NEXT")
@@ -6529,7 +6447,6 @@ function tests.pair_setup_m1_to_m6_with_mock_crypto()
   assert_eq(m5_tlv[6], string.char(0x05), "M5 seq=5")
   assert(m5_tlv[5] ~= nil, "M5 contains encrypted data")
 
-  -- M6: Apple TV sends its identity (encrypted)
   local FAKE_ATV_ID   = "atv-device-id-bytes"
   local FAKE_ATV_LTPK = string.rep("\xFF", 32)
   local inner_tlv = Driver.TLV8.encode_ordered({
@@ -6537,7 +6454,6 @@ function tests.pair_setup_m1_to_m6_with_mock_crypto()
     { 3, FAKE_ATV_LTPK },
     { 10, FAKE_SIG },
   })
-  -- fake_crypto.decrypt strips 16 bytes, so pad with 16 zeros
   local m6_encrypted = inner_tlv .. string.rep("\0", 16)
   local m6_tlv = Driver.TLV8.encode_ordered({
     { 6, string.char(0x06) },
@@ -6551,7 +6467,6 @@ function tests.pair_setup_m1_to_m6_with_mock_crypto()
   assert_eq(pair_setup_nonces[1], "0000000050532d4d73673035", "recorded PS-Msg05 nonce")
   assert_eq(pair_setup_nonces[2], "0000000050532d4d73673036", "recorded PS-Msg06 nonce")
 
-  -- Restore SRP
   Driver.SRP.compute_x           = orig_compute_x
   Driver.SRP.compute_A           = orig_compute_A
   Driver.SRP.compute_u           = orig_compute_u
@@ -6560,7 +6475,6 @@ function tests.pair_setup_m1_to_m6_with_mock_crypto()
   Driver.SRP.verify_M2           = orig_verify_M2
 end
 
--- The voice build (appleTV.c4z): proxy 5001 is media_service.
 local function with_msp_c4(body)
   local Companion, C4Driver, MiniApps = Driver.Companion, Driver.C4Driver, Driver.C4MiniApps
   local MSP = C4Driver.MSP
@@ -6793,7 +6707,6 @@ function tests.msp_browse_lists_apps_with_icons_and_open_switches_the_room()
   end)
 end
 
--- The voice build declares both capabilities.
 function tests.msp_voice_build_answers_voice_and_now_playing()
   with_msp_c4(function(_, sent, events)
     C4.GetCapability = function(_, name)
@@ -6899,7 +6812,6 @@ function tests.standard_builds_ignore_navigator_requests()
   end)
 end
 
--- A paired voice build whose Apple TV answers however the test says.
 local function with_repair(body)
   local C4Driver, Companion, Crypto = Driver.C4Driver, Driver.Companion, Driver.Crypto
   local connect, airplay = C4Driver.connect_companion, C4Driver.try_companion_credentials_for_airplay
@@ -7145,7 +7057,6 @@ function tests.repair_ignores_other_pair_verify_errors()
   end)
 end
 
--- Each of these reproduces a bug found in the 2026-12-21 review.
 function tests.a_rejected_command_leaves_the_session_usable()
   local writes = {}
   local client = launch_test_client(writes)
@@ -7318,8 +7229,6 @@ for name in pairs(tests) do
 end
 table.sort(names)
 
-  -- Under pcall so one failure reports instead of hiding every test after it;
-  -- restore globals a failing body may not have put back, so it cannot cascade.
 local passed, skipped = 0, 0
 local failures = {}
 

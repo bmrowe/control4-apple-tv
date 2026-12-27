@@ -1,5 +1,3 @@
--- Pair-Verify and Pair-Setup.
-
 local shared = require("apple_tv.shared")
 local Log, Bytes = shared.Log, shared.Bytes
 local codecs = require("apple_tv.codecs")
@@ -110,7 +108,6 @@ function PairVerify.decode_pairing_data(payload, context)
   return tlv, message
 end
 
--- The HAP error in a Companion auth frame, or nil. An M4 may carry no pairing data.
 function PairVerify.error_code(payload)
   local ok, code = pcall(function()
     local raw = TLV8.decode(OPACK.decode(payload)._pd.data)[7]
@@ -208,21 +205,19 @@ function PairVerify:finish(response_frame)
   }
 end
 
--- PairSetup: Companion Pair-Setup M1-M6 state machine (SRP-6a / HAP).
--- Depends on the SRP module above.
 local PairSetup = {}
 
 function PairSetup.new(crypto)
   return setmetatable({
     crypto = crypto or Crypto,
-    auth_private = nil,  -- Ed25519 32-byte private key for this session
-    auth_public = nil,   -- Ed25519 32-byte public key
-    pairing_id = nil,    -- UUID string (36 chars)
-    a_bytes = nil,       -- SRP client private (32 bytes random)
-    A_bytes = nil,       -- SRP client public (384 bytes, g^a mod N)
-    K = nil,             -- SHA-512(S): SRP session key
-    session_key = nil,   -- HKDF key for ChaCha20 encryption in M5/M6
-    _M1 = nil,           -- client proof
+    auth_private = nil,
+    auth_public = nil,
+    pairing_id = nil,
+    a_bytes = nil,
+    A_bytes = nil,
+    K = nil,
+    session_key = nil,
+    _M1 = nil,
     _salt = nil,
     _B_bytes = nil,
     state = "IDLE",
@@ -249,7 +244,6 @@ function PairSetup:start()
   return CompanionFrame.encode(CompanionFrame.PS_START, payload)
 end
 
-
 function PairSetup:handle_m2(frame)
   Log.debug("Pair-Setup M2 received: frame_type=" .. CompanionFrame.name(frame.frame_type) ..
     " payload_len=" .. tostring(#(frame.payload or "")))
@@ -266,7 +260,6 @@ function PairSetup:handle_m2(frame)
     " server_public_len=" .. tostring(#B_bytes))
   return salt, B_bytes
 end
-
 
 function PairSetup:compute_m3(pin)
   Log.debug("Pair-Setup M3 compute started: deriving SRP proof from PIN")
@@ -303,7 +296,6 @@ function PairSetup:compute_m3(pin)
   return CompanionFrame.encode(CompanionFrame.PS_NEXT, payload)
 end
 
-
 function PairSetup:handle_m4(frame)
   Log.debug("Pair-Setup M4 received: frame_type=" .. CompanionFrame.name(frame.frame_type) ..
     " payload_len=" .. tostring(#(frame.payload or "")))
@@ -319,7 +311,6 @@ function PairSetup:handle_m4(frame)
   self.state = "M4_VERIFIED"
   Log.debug("Pair-Setup M4 verified: encryption key derived")
 end
-
 
 function PairSetup:compute_m5()
   Log.debug("Pair-Setup M5 compute started: signing controller identity")
@@ -349,10 +340,9 @@ function PairSetup:_compute_m5_encrypted()
     { 3, self.auth_public },
     { 10, signature },
   })
-  local nonce = string.rep("\0", 4) .. "PS-Msg05"  -- 12-byte nonce for ChaCha20
+  local nonce = string.rep("\0", 4) .. "PS-Msg05"
   return crypto_method(self.crypto, "encrypt")(self.session_key, inner_tlv, "", nonce)
 end
-
 
 function PairSetup:handle_m6(frame)
   Log.debug("Pair-Setup M6 received: frame_type=" .. CompanionFrame.name(frame.frame_type) ..
@@ -370,7 +360,7 @@ function PairSetup:handle_m6(frame)
   local atv_id = inner[1]
   local atv_ltpk = inner[3]
   assert(atv_id and atv_ltpk, "M6 response missing identifier or public key")
-  -- Note: pyatv also leaves atv_signature verification as a TODO
+  -- The Apple TV's signature in M6 is not verified; only the PIN exchange protects pairing.
   local credentials_str = table.concat({
     Bytes.hex(atv_ltpk),
     Bytes.hex(self.auth_private),

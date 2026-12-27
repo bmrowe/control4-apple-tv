@@ -1,5 +1,3 @@
--- Remote buttons, holds and the Menu tap on select.
-
 local shared = require("apple_tv.shared")
 local C4Driver, has_c4, Log = shared.C4Driver, shared.has_c4, shared.Log
 local Companion = require("apple_tv.companion").Companion
@@ -12,7 +10,6 @@ function C4Driver.menu_tap_on_select_enabled()
   return tostring(configured or "False") == "True"
 end
 
--- Off by default: on an awake Apple TV the tap is a real navigation event.
 function C4Driver.request_menu_tap_on_select()
   if not C4Driver.menu_tap_on_select_enabled() then return false end
   local now = C4Driver.now_ms()
@@ -98,8 +95,6 @@ function C4Driver.release_held_button(reason)
   return Companion.button(held, 2)
 end
 
--- A lost release would leave tvOS holding the button (scrubbing, menus), so
--- one held button at a time and a Max Hold Time safety release.
 function C4Driver.remote_button_action(hid, action, options)
   local verb = string.lower(tostring(action or ""))
   if DOWN_ACTIONS[verb] then
@@ -128,8 +123,6 @@ function C4Driver.remote_button_action(hid, action, options)
   return Companion.button_action(hid, action, options)
 end
 
--- Skip, rewind and fast forward use the app's own controls when it has them, and
--- press or hold the arrows when it doesn't.
 local TRANSPORT = {
   SKIP_FWD = { arrow = "RIGHT", skip = "SKIP_FORWARD", sign = 1 },
   SKIP_REV = { arrow = "LEFT", skip = "SKIP_BACKWARD", sign = -1 },
@@ -182,8 +175,6 @@ function C4Driver.send_remote_button(hid, action, hold)
   return Companion.button_action(hid, action)
 end
 
--- Device Specific Commands, for buttons Control4 never routes as proxy commands
--- (CONTROL4) and for programming that has no remote behind it.
 C4Driver.remote_buttons = {
   ["Home"] = { "HOME" },
   ["Menu"] = { "MENU" },

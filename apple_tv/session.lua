@@ -1,5 +1,3 @@
--- Encrypted sessions, and the TCP read loop every client uses.
-
 local shared = require("apple_tv.shared")
 local has_c4, Log, Bytes = shared.has_c4, shared.Log, shared.Bytes
 local CompanionFrame = require("apple_tv.codecs").CompanionFrame
@@ -73,12 +71,9 @@ end
 
 local TCP = {}
 
--- One read loop for every client. on.connected and on.read may raise; on.failed
--- gets a read error, on.disconnected and on.error get the code and message.
 function TCP.connect(owner, label, on)
   assert(has_c4() and C4.CreateTCPClient, "Control4 TCP client is not available")
   Log.debug(label .. " TCP connect requested: host=" .. tostring(owner.host) .. " port=" .. tostring(owner.port))
-  -- A socket that was replaced can still report its own end.
   local attempt = {}
   owner.tcp_attempt = attempt
   local function current() return owner.tcp_attempt == attempt end

@@ -1,12 +1,8 @@
--- Halo push-to-talk through AppleBridge.
-
 local shared = require("apple_tv.shared")
 local C4Driver, has_c4, Log = shared.C4Driver, shared.has_c4, shared.Log
 local send_to_player_proxy = require("apple_tv.now_playing").send_to_player_proxy
 
--- Halo push-to-talk. AppleBridge creates the appled HAP remote, and Voice
--- Coordinator the appletv voice target, only for appleTV.c4z devices that
--- declare push-to-talk. The voice build is that file; this one never is.
+-- AppleBridge and Voice Coordinator only accept a driver file named appleTV.c4z.
 local Voice = {
   selector_property = "Apple TV Selector",
   status_property = "Voice Status",
@@ -68,8 +64,6 @@ function Voice.init()
     pcall(C4.AddVariable, C4, Voice.status_variable, Voice.activation_status(), "STRING", true, false)
     Voice.status_added = true
   end
-  -- AppleBridge only resends ACTIVE on its next status, so restore the URL
-  -- a driver update would otherwise lose.
   local saved_url = type(PersistData) == "table" and PersistData.PTT_URL or ""
   if saved_url ~= "" then Voice.set_ptt_url(saved_url) end
   Voice.activate((Properties and Properties[Voice.selector_property] ~= "" and
@@ -84,7 +78,6 @@ function Voice.on_active(params)
   end
 end
 
--- params maps HomeKit remote identifiers to Apple TV names.
 function Voice.on_available_changed(params)
   Voice.available = {}
   local items = {}

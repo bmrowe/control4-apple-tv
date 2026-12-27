@@ -1,5 +1,3 @@
--- Pairing, credentials and the Companion connection, with its watchdog.
-
 local shared = require("apple_tv.shared")
 local Driver, C4Driver, has_c4, clock_ms = shared.Driver, shared.C4Driver, shared.has_c4, shared.clock_ms
 local Log = shared.Log
@@ -280,8 +278,6 @@ function C4Driver.check_companion_watchdog()
     local ready = client.is_ready_for_commands and client:is_ready_for_commands()
 
     if not ready then
-      -- Nothing to probe with yet, and here silence does mean a stalled
-      -- handshake.
       if last_activity > 0 and age > Companion.watchdog_stale_ms then
         return C4Driver.companion_watchdog_teardown(client,
           "startup stalled: state=" .. state .. " age_ms=" .. tostring(age))
@@ -290,8 +286,6 @@ function C4Driver.check_companion_watchdog()
       return
     end
 
-    -- An idle session is silent by design, so only an unanswered probe counts
-    -- as death.
     local keepalive_at = client.keepalive_sent_at_ms
     if keepalive_at and (client.last_rx_ms or 0) >= keepalive_at then
       client.keepalive_sent_at_ms = nil

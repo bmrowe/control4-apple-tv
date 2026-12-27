@@ -1,5 +1,3 @@
--- The AirPlay control, event and data channel clients.
-
 local shared = require("apple_tv.shared")
 local C4Driver, Log, Refused, Bytes = shared.C4Driver, shared.Log, shared.Refused, shared.Bytes
 local BPlist = require("apple_tv.bplist").BPlist
@@ -18,19 +16,14 @@ local AirPlay = {
   monitor_enabled = false,
   monitor_state = "Stopped",
   monitor_retry_ms = 15000,
-  -- A powered-off Apple TV is the normal overnight state, and a discovery +
-  -- connect + pair-verify every 15s forever is a lot of work for nothing.
   monitor_retry_max_ms = 300000,
   monitor_retry_attempts = 0,
   monitor_stall_logged = false,
   refused_attempts = 0,
-  -- Nothing else guards discovery + TCP + pair-verify, so a start that never
-  -- called back used to strand the monitor in DISCOVERING forever.
   monitor_start_timeout_ms = 30000,
   monitor_heartbeat_ms = 30000,
   monitor_stale_ms = 90000,
   receive_buffer_max = 65536,
-  -- Per frame, checked against its declared size; queue updates can be large.
   max_data_frame_bytes = 262144,
   monitor_last_activity_ms = nil,
 }
@@ -69,8 +62,6 @@ function AirPlayHTTP.format_request(method, path, host, port, headers, body, pro
   return table.concat(lines, "\r\n") .. body
 end
 
--- Returns the first complete message and its first line, then what follows it.
--- (nil, buffer) means wait for more; (nil, nil) means it can't be parsed.
 function AirPlayHTTP.split_message(buffer)
   local header_end = buffer:find("\r\n\r\n", 1, true)
   if not header_end then return nil, buffer end
@@ -141,7 +132,6 @@ local AirPlayControlClient = {}
 local AirPlayEventChannelClient = {}
 local AirPlayDataChannelClient = {}
 
--- The event and data channels differ only in what they do with a connection.
 local function connect_channel(self, label, connected)
   assert(type(self.host) == "string" and self.host ~= "", label .. " host is required")
   assert(type(self.port) == "number", label .. " port is required")
@@ -323,8 +313,6 @@ function AirPlayDataChannelClient:handle_payload(message_type, seqno, payload)
           if PB.varint_field(message, 1) == 15 then
             self:send_post_device_info_bootstrap()
           end
-          -- Rendering the description walks the whole protobuf and costs ~1.7x the
-          -- real work above, for a log line that is discarded when debug is off.
           if Log.is_debug() then
             local ok_protocol, protocol_description = pcall(PB.describe_protocol_message, raw_message)
             local description = ok_protocol and protocol_description or PB.describe(raw_message)
@@ -670,8 +658,6 @@ function AirPlayControlClient:connect(host, port)
     end,
     error = function(err_code, err_msg)
       if self.closed then return end
-      -- Counter lives on AirPlay, not self: the monitor builds a fresh control
-      -- client per retry.
       Refused.note_error(AirPlay, "AirPlay control", err_code, err_msg)
       self.connecting = false
       self.connected = false

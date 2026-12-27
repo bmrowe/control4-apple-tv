@@ -1,5 +1,3 @@
--- Pairing again from the remote, when the Apple TV no longer accepts the saved pairing.
-
 local shared = require("apple_tv.shared")
 local C4Driver, has_c4, Log = shared.C4Driver, shared.has_c4, shared.Log
 local Companion = require("apple_tv.companion").Companion
@@ -31,8 +29,6 @@ local function end_attempt(reason)
   Log.error("pairing from the remote ended: " .. tostring(reason))
   C4Driver.cancel_timer(Repair.timer)
   Repair.active, Repair.digits, Repair.ended_at_ms = false, "", C4Driver.now_ms()
-  -- The saved credentials stay until a new pairing replaces them, so the next
-  -- connection tries them again.
   C4Driver.dispose_companion_client(Companion.client)
   Companion.client = nil
   C4Driver.set_connection_state(LOST_STATE)
@@ -71,8 +67,6 @@ function C4Driver.repair_digit(digit)
   submit_code()
 end
 
--- Halo has no number buttons, so its arrows dial each digit. Presses from before
--- the code is on the TV don't count.
 local function dial_key(command)
   local client = Companion.client
   if #Repair.digits >= CODE_LENGTH or not client or client.state ~= "PAIR_SETUP_AWAITING_PIN" then return end
@@ -91,7 +85,6 @@ local function dial_key(command)
   publish()
 end
 
--- A remote key. Returns true when re-pairing used it.
 function C4Driver.repair_key(digit, action, command)
   if not Repair.lost then return false end
   if action == "up" then return true end
@@ -105,7 +98,6 @@ function C4Driver.repair_key(digit, action, command)
   return true
 end
 
--- A row picked in the on-screen list. Returns the screen to show next.
 function C4Driver.repair_pick(choice)
   if choice == "start" then
     C4Driver.start_repair()
@@ -144,7 +136,6 @@ function Repair.code_text()
   return Repair.digits .. string.rep("_", CODE_LENGTH - #Repair.digits)
 end
 
--- What the on-screen remote shows instead of now playing, or nil.
 function Repair.banner()
   if not Repair.lost then return nil end
   if not Repair.active then
@@ -156,7 +147,6 @@ function Repair.banner()
     "Up/down changes the digit, select enters it"
 end
 
--- Rows for the on-screen list: { choice, title, subtitle }.
 function Repair.rows()
   if not Repair.active then
     return { { "start", "Pair the Apple TV again", "Shows a code on the TV to enter here" } }

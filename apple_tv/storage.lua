@@ -1,5 +1,3 @@
--- Persisted state and pairing credentials.
-
 local shared = require("apple_tv.shared")
 local Driver, has_c4, Bytes = shared.Driver, shared.has_c4, shared.Bytes
 

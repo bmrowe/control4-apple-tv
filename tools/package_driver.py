@@ -53,10 +53,6 @@ def replace_once(text: str, pattern: str, replacement: str, what: str) -> str:
     return new_text
 
 
-# media_service (5001) is the Watch source. Its hidden outputs link to the App
-# Switcher (5002), whose HDMI and audio outs go to the TV or receiver, and whose
-# Mini App inputs stay as they are. Routing mirrors the Xbox driver.
-
 MSP_PROXIES = """<proxies qty="2">
         <proxy proxybindingid="5001" name="Apple TV" primary="True" image_source="c4z" large_image="icons/device_lg.png" small_image="icons/device_sm.png">media_service</proxy>
         <proxy proxybindingid="5002" name="Apple TV App Switcher" image_source="c4z" large_image="icons/apps_lg.png" small_image="icons/apps_sm.png">avswitch</proxy>

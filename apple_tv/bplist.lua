@@ -1,5 +1,3 @@
--- Binary property lists, for AirPlay.
-
 local Bytes = require("apple_tv.shared").Bytes
 
 local BPlist = {}

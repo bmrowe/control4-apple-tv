@@ -1,8 +1,3 @@
--- What every module uses: the C4 stub for tests, logging and byte helpers. C4Driver
--- is created here and filled in by the modules, so they can call each other.
-
--- Sentinel stub so DCP libraries can be required outside Control4. has_c4()
--- compares identity against it, so a test may swap in a fake C4 and be real.
 local _C4_STUB
 if C4 == nil then
   _C4_STUB = {
@@ -41,8 +36,6 @@ end
 
 local Log = {}
 
--- Arguments are evaluated before the call, so Log.debug's early-out cannot save
--- building the message. Guard per-frame call sites and payload formatting.
 function Log.is_debug()
   if not has_c4() then
     return true
@@ -81,8 +74,6 @@ function Log.output(message)
   end
 end
 
--- Refusal is normal for a sleeping Apple TV, so report once per episode. The
--- counter lives on `owner`, which outlives the per-session state.
 local Refused = {}
 Refused.ECONNREFUSED = "111"
 

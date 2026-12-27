@@ -1,5 +1,3 @@
--- Finds the Companion and AirPlay ports.
-
 local shared = require("apple_tv.shared")
 local has_c4, clock_ms, Log = shared.has_c4, shared.clock_ms, shared.Log
 
@@ -98,7 +96,6 @@ function MDNS.build_query(service_name)
     0, 0,
     0, 0
   )
-  -- PTR query, QU class bit set so the Apple TV can reply directly to us.
   return header .. dns_encode_name(service_name) .. string.char(0, 12, 0x80, 1)
 end
 
@@ -230,8 +227,6 @@ function MDNS.close()
   MDNS.started_at_ms = nil
 end
 
--- Teardown only: queued callers are dropped unanswered, which is safe because
--- nobody is left to care about the answer.
 function MDNS.cancel_all()
   MDNS.queue = {}
   MDNS.close()
@@ -267,7 +262,6 @@ function MDNS.finish(info_or_port, source)
     local found = port or (info.txt and next(info.txt) ~= nil)
     callback(found and info or nil)
   end
-  -- The callback may have started its own discovery; _start_next respects that.
   MDNS._start_next()
 end
 
@@ -312,9 +306,6 @@ function MDNS._begin(request)
   end
 end
 
--- Single-flight: one binding, one pending callback. Companion and AirPlay
--- discovery used to clobber each other, the second closing the first's socket
--- and stranding its caller forever. Queue instead of stealing.
 function MDNS.discover_service_info(host, service_name, fallback_port, label, callback)
   if not host or host == "" then
     callback(fallback_port and { port = fallback_port } or nil)
@@ -333,8 +324,6 @@ function MDNS.discover_service_info(host, service_name, fallback_port, label, ca
     callback = callback,
   }
 
-  -- Clobbering used to double as self-healing: a discovery whose timer never
-  -- fired got cleared by the next one. Keep that safety net explicitly.
   if MDNS.in_flight then
     local age = MDNS.now_ms() - (MDNS.started_at_ms or 0)
     if age > MDNS.TIMEOUT_MS * 4 then

@@ -1,5 +1,3 @@
--- TLV8, Companion frames and OPACK.
-
 local Bytes = require("apple_tv.shared").Bytes
 
 local TLV8 = {}
@@ -70,8 +68,6 @@ function CompanionFrame.encode(frame_type, payload)
   return string.char(frame_type) .. Bytes.u24be(#payload) .. payload
 end
 
--- Returns a message rather than raising, so the caller can drop the misframed
--- buffer first.
 function CompanionFrame.oversized_frame_error(buffer, max_bytes, label)
   if #buffer < 4 then return nil end
   if not (max_bytes and max_bytes > 0) then return nil end
@@ -136,13 +132,11 @@ function OPACK.array(elements)
 end
 
 function OPACK.int64(high32, low32)
-  -- Two 32-bit halves: Lua's 53-bit mantissa cannot hold a 64-bit session SID.
   assert(type(high32) == "number" and high32 >= 0 and high32 <= 0xFFFFFFFF, "int64 high32 out of range")
   assert(type(low32) == "number" and low32 >= 0 and low32 <= 0xFFFFFFFF, "int64 low32 out of range")
   return { __opack_type = "int64", high32 = high32, low32 = low32 }
 end
 
--- Always a float on the wire, as Apple expects for times even when they are whole.
 function OPACK.double(value)
   assert(type(value) == "number" and value ~= 0 and math.abs(value) < math.huge, "unsupported OPACK double")
   return { __opack_type = "double", value = value }
@@ -171,14 +165,8 @@ local function opack_ordered_entries(value)
   return entries
 end
 
--- Minimal OPACK subset (pyatv's documentation):
---   0x01 true, 0x02 false, 0x07 -1, 0x08+n small int,
---   0x40+n short string, 0x70+n short bytes, 0xE0+n dict of n pairs.
--- Golden-vector tests must pass before expanding this.
 -- Containers never take object-table slots: CoreUtils' decoder (and pyatv's
 -- unpack) skips them, unlike pyatv's pack, whose later pointers then drift.
--- Private key on an object list for its lookup index; a linear scan per value
--- made large messages quadratic (seconds on the controller).
 local _OPACK_INDEX = {}
 
 local function opack_reuse_or_store(packed_bytes, object_list)
@@ -388,8 +376,6 @@ local function opack_values_equal(a, b)
   return a == b
 end
 
--- Same equality as opack_values_equal, via per-type lookups. Strings are
--- interned, so keying by the value itself costs nothing extra.
 local function opack_store_unique(object_list, value)
   local seen = object_list[_OPACK_INDEX]
   if not seen then
@@ -400,7 +386,7 @@ local function opack_store_unique(object_list, value)
   local lookup
   if kind == "string" then
     lookup = seen.string
-  elseif kind == "number" and value == value then  -- NaN never equals itself
+  elseif kind == "number" and value == value then  -- not NaN
     lookup = seen.number
   elseif kind == "table" and value.__opack_type == "bytes" then
     lookup, key = seen.bytes, value.data
@@ -438,8 +424,6 @@ local function opack_reference(object_list, object_index)
   return value
 end
 
--- Calls read_entry until count entries are read, or for a count of 0x0F until
--- the 0x03 that ends an endless container.
 local function read_entries(data, index, count, read_entry)
   if count == 0x0F then
     while data:byte(index) ~= 0x03 do index = read_entry(index) end
@@ -451,8 +435,6 @@ end
 
 local opack_decode_at
 
--- Chunks go through the shared object table so pointers after the collection
--- keep the same indexes as CoreUtils.
 local function decode_endless_data(data, index, object_list)
   local chunks = {}
   while true do
@@ -490,7 +472,6 @@ local function decode_dictionary(data, index, count, object_list)
   return result, index
 end
 
--- Values later references can point at. Returns nothing for any other marker.
 local function decode_stored(data, index, marker, object_list)
   if marker == 0x05 then
     local value, after = read_slice(data, index, 16, "UUID")
@@ -532,7 +513,6 @@ function opack_decode_at(data, index, object_list)
     return opack_reference(object_list, object_index), after
   end
   if marker >= 0xD0 and marker <= 0xDF then return decode_array(data, index, marker - 0xD0, object_list) end
-  -- CoreUtils also emits the flagged 0xF0 family, with the count in the same nibble.
   if marker >= 0xE0 then return decode_dictionary(data, index, marker % 0x10, object_list) end
 
   local value, after = decode_stored(data, index, marker, object_list)

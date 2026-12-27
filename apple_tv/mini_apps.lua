@@ -1,5 +1,3 @@
--- Mini App inputs, launches and room selection.
-
 local shared = require("apple_tv.shared")
 local C4Driver, has_c4, clock_ms, Log = shared.C4Driver, shared.has_c4, shared.clock_ms, shared.Log
 local Companion = require("apple_tv.companion").Companion
@@ -431,13 +429,9 @@ function C4MiniApps.select_native_apple_tv_after_launch(app_proxy_id)
   end
   local proxy_device_id = C4MiniApps.resolve_selectable_device_id(native_device_id)
   local passthrough_proxy_device_id = C4MiniApps.resolve_own_passthrough_device_id()
-  -- Scoped by app proxy rather than room: the rooms are not known yet, and two
-  -- Mini App launches in flight at once arrive on different app proxies.
   local timer_name = C4MiniApps.native_handoff_timer .. "_" .. tostring(app_proxy_id)
 
-  -- Usually empty: CURRENT_SELECTED_DEVICE lags this dispatch by ~50ms, so the
-  -- real matching happens when the timer fires. This only carries the tolerance
-  -- for a room that moves to our own passthrough proxy meanwhile.
+  -- Usually empty: CURRENT_SELECTED_DEVICE lags this dispatch by ~50ms.
   local rooms_at_launch = {}
   for room_id, device_id in pairs(C4MiniApps.room_sources or {}) do
     if C4MiniApps.same_device_id(device_id, app_proxy_id) then
@@ -464,8 +458,6 @@ function C4MiniApps.select_native_apple_tv_after_launch(app_proxy_id)
       return false
     end
 
-    -- The room reports the media proxy as its selected device; the driver id is
-    -- the fallback for installs where the proxy lookup found nothing.
     local target_device_id = proxy_device_id or native_device_id
     for _, room_id in ipairs(target_rooms) do
       Log.debug("mini app native handoff selecting device " .. tostring(target_device_id) ..
@@ -481,8 +473,6 @@ function C4MiniApps.select_native_apple_tv_after_launch(app_proxy_id)
   end
 
   if has_c4() and type(SetTimer) == "function" then
-    -- Returning false here would hand the launch to the return-to-this-driver
-    -- path and lose the handoff to the variable lag.
     if C4MiniApps.active_handoff_timers[timer_name] then
       Log.debug("mini app native handoff already pending for app proxy " .. tostring(app_proxy_id))
       return true
@@ -703,9 +693,7 @@ function C4MiniApps.resolve_bound_minidriver(input)
   }
 end
 
--- Control4 Mini Apps carry a service id per TV platform and no Apple TV key, so
--- MINIAPP_TYPE and APP_ID never resolve and APP_NAME goes stale. Other
--- platforms' values are better: Android often shares Apple's bundle id.
+-- Control4 Mini Apps have no Apple TV id, but Android's often matches Apple's bundle id.
 function C4MiniApps.collect_service_ids(device_id)
   if not (has_c4() and C4.GetDeviceVariables) then
     return {}
@@ -723,7 +711,6 @@ function C4MiniApps.collect_service_ids(device_id)
       values[#values + 1] = value
     end
   end
-  -- GetDeviceVariables has no defined order; sort so resolution is repeatable.
   table.sort(values)
   return values
 end
@@ -826,7 +813,6 @@ function C4MiniApps.reselect_passthrough_if_needed(app_proxy_id)
   end
 
   if has_c4() and type(SetTimer) == "function" then
-    -- One per app proxy, so two rooms launching together both come back.
     local timer_name = "AppleTV_reselect_passthrough_" .. tostring(app_proxy_id)
     C4MiniApps.active_handoff_timers[timer_name] = true
     SetTimer(timer_name, 500, reselect)
@@ -855,7 +841,6 @@ function C4MiniApps.normalize_proxy_button(command, params)
   return command, action
 end
 
--- Choices in the button properties, as HID buttons.
 C4MiniApps.BUTTON_CHOICES = {
   ["Home"] = "HOME", ["TV/Home"] = "HOME", ["Menu"] = "MENU", ["Back"] = "MENU",
   ["Guide"] = "GUIDE", ["Select"] = "SELECT", ["Play/Pause"] = "PLAY_PAUSE",
@@ -865,13 +850,11 @@ C4MiniApps.BUTTON_CHOICES = {
 }
 C4MiniApps.CHOICE_GESTURES = { ["Control Center"] = "hold", ["App Switcher"] = "double" }
 
--- Control4 sends the colour buttons as PROGRAM_A to PROGRAM_D.
 C4MiniApps.COMMAND_ALIASES = {
   PROGRAM_A = "RED", PROGRAM_B = "GREEN", PROGRAM_C = "YELLOW", PROGRAM_D = "BLUE",
   EXIT = "BACK", PLAY_TOGGLE = "PLAY_PAUSE",
 }
 
--- Proxy commands that press a button without a property to remap them.
 C4MiniApps.REMOTE_COMMANDS = {
   UP = "UP", DOWN = "DOWN", LEFT = "LEFT", RIGHT = "RIGHT",
   SELECT = "SELECT", ENTER = "SELECT", MENU = "MENU", BACK = "MENU", HOME = "HOME", GUIDE = "GUIDE",
@@ -883,12 +866,8 @@ C4MiniApps.REMOTE_COMMANDS = {
   PAGE_UP = "PAGE_UP", PAGE_DOWN = "PAGE_DOWN",
 }
 
--- The PLAY_PAUSE button toggles, so a PLAY while playing would pause. These don't.
--- tvOS has no stop, so STOP pauses.
 C4MiniApps.MEDIA_COMMANDS = { PLAY = "PLAY", PAUSE = "PAUSE", STOP = "PAUSE" }
 
--- Returns the HID button, whether a property decided it ("Do Nothing" included),
--- and "hold" or "double" for the choices that are not a plain press.
 function C4MiniApps.mapped_button(command)
   local property_name = C4MiniApps.button_properties[command] or (command .. " Button")
   local configured = Properties and Properties[property_name] or C4MiniApps.button_defaults[command]

@@ -1,5 +1,3 @@
--- Launching apps, with wake, confirmation and retry.
-
 local shared = require("apple_tv.shared")
 local C4Driver, has_c4, Log = shared.C4Driver, shared.has_c4, shared.Log
 local Companion = require("apple_tv.companion").Companion
@@ -10,8 +8,6 @@ function C4Driver.launch_app(bundle_id_or_url)
   return C4Driver.start_launch(bundle_id_or_url)
 end
 
--- Scoped to the issuing session generation so a confirmed launch never fires
--- again over an app the user switched to out-of-band.
 function C4Driver.start_launch(target)
   C4Driver.cancel_menu_tap_on_select("app launch")
   C4Driver.drop_deferred_launch("newer launch")
@@ -33,8 +29,6 @@ function C4Driver.companion_ready_for_commands()
   return (client and client.is_ready_for_commands and client:is_ready_for_commands()) and true or false
 end
 
--- Waking the Apple TV is what makes its session available, so the launch that
--- causes the reconnect has nothing to send on until that reconnect lands.
 function C4Driver.defer_launch(target)
   Companion.launch.deferred = { target = target, at_ms = C4Driver.now_ms() }
   Log.debug("launch deferred until the Companion session is ready: target=" .. tostring(target))
@@ -110,7 +104,6 @@ end
 function C4Driver.on_launch_timeout(generation, attempt)
   local pending = Companion.launch.pending
   if not pending or pending.confirmed then return end
-  -- Ignore a timer left over from a superseded attempt.
   if pending.generation ~= generation or pending.attempts ~= attempt then return end
   if (Companion.session_generation or 0) ~= generation then
     return C4Driver.reset_launch("session changed before confirm")
@@ -133,9 +126,6 @@ function C4Driver.confirm_launch(target, reason)
   if not pending or pending.confirmed or pending.target ~= target then return end
   pending.confirmed = true
   Log.debug("launch confirmed (" .. tostring(reason) .. "): target=" .. tostring(target))
-  -- Publish "Current App" only now that we have evidence the launch took (an
-  -- ack, or a foreground event). The foreground path has already set current_app
-  -- to the same value; re-affirming it here covers ack-first confirmation.
   Companion.set_current_app(target)
   C4Driver.publish_current_app()
   C4Driver.reset_launch("confirmed")
@@ -172,8 +162,6 @@ function C4Driver.note_current_app_observed(observed_identifier)
   if observed_identifier == pending.target then
     C4Driver.confirm_launch(pending.target, "foreground")
   else
-    -- A foreground report for an app we did not launch means the user moved on
-    -- out-of-band (voice, remote). Abandon rather than retry over their choice.
     Log.debug("launch superseded by external app change: pending=" ..
       tostring(pending.target) .. " observed=" .. tostring(observed_identifier))
     C4Driver.reset_launch("superseded")
@@ -206,8 +194,6 @@ function C4Driver.launch_selected_app()
   return C4Driver.launch_app_selection(selection)
 end
 
--- Picking a row launches it, then clears the pick so the same app can be
--- picked again. Late init replays every property, so only later picks count.
 function C4Driver.on_launch_app_picked(value)
   if not C4Driver.properties_replayed or not value or value == "" then return end
   C4Driver.last_selected_app = value

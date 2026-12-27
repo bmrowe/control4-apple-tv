@@ -1,5 +1,3 @@
--- Keeps the now playing connection up while a room is watching.
-
 local shared = require("apple_tv.shared")
 local Driver, C4Driver, has_c4, Log = shared.Driver, shared.C4Driver, shared.has_c4, shared.Log
 local MDNS = require("apple_tv.mdns").MDNS
@@ -35,8 +33,6 @@ function C4Driver.airplay_monitor_retry_succeeded()
   C4Driver.airplay_monitor_connected()
 end
 
--- Every other path out of a start attempt is callback-driven; if none arrives,
--- this is the only thing that gets the monitor moving again.
 function C4Driver.schedule_airplay_monitor_start_watchdog()
   if not (has_c4() and type(SetTimer) == "function") then return end
   C4Driver.cancel_timer("AppleTV_airplay_monitor_start_watchdog")
@@ -44,8 +40,6 @@ function C4Driver.schedule_airplay_monitor_start_watchdog()
     AirPlay.monitor_start_timeout_ms, function()
       if not AirPlay.monitor_enabled then return end
       if AirPlay.monitor_state == "ACTIVE" then return end
-      -- An Apple TV that is off stalls every start attempt, so report the
-      -- transition once rather than every timeout.
       local message = "AirPlay monitor start stalled in state " ..
         tostring(AirPlay.monitor_state) .. "; retrying"
       if AirPlay.monitor_stall_logged then
@@ -83,8 +77,6 @@ end
 
 function C4Driver.ensure_airplay_monitor_for_room(reason)
   if AirPlay.monitor_enabled then
-    -- Room activity means the Apple TV is awake, so drop back to the floor
-    -- delay. Guarded on attempts > 1 so button presses cannot starve the retry.
     if AirPlay.monitor_state ~= "ACTIVE" and (AirPlay.monitor_retry_attempts or 0) > 1 then
       AirPlay.monitor_retry_attempts = 0
       C4Driver.schedule_airplay_monitor_retry(reason or "room activity")
@@ -146,8 +138,6 @@ function C4Driver.check_airplay_monitor_watchdog()
     C4Driver.schedule_airplay_monitor_retry(err or "heartbeat failed")
     return
   end
-  -- Earliest point the tunnel is worth calling stable: it survived a full
-  -- heartbeat interval and the heartbeat wrote cleanly.
   C4Driver.airplay_monitor_retry_succeeded()
   C4Driver.schedule_airplay_monitor_watchdog()
 end
@@ -265,7 +255,6 @@ function C4Driver.schedule_airplay_monitor_start(reason)
     C4Driver.start_airplay_monitor(reason or "room active")
   end
 end
-
 
 function C4Driver.import_airplay_credentials(detail_string)
   assert(type(detail_string) == "string" and detail_string ~= "", "AirPlay credentials are required")

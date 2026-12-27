@@ -1,5 +1,3 @@
--- The Companion connection.
-
 local shared = require("apple_tv.shared")
 local Driver, C4Driver, has_c4, clock_ms = shared.Driver, shared.C4Driver, shared.has_c4, shared.clock_ms
 local Log, Refused, Bytes = shared.Log, shared.Refused, shared.Bytes
@@ -99,8 +97,6 @@ function CompanionClient:clear_runtime_state(options)
   if options.clear_pending_commands then
     self.pending_commands = {}
   end
-  -- A launch that was still awaiting confirmation does not survive a session
-  -- teardown; the reconnect will start a fresh generation.
   if C4Driver and C4Driver.reset_launch then
     C4Driver.reset_launch("session teardown")
   end
@@ -297,7 +293,6 @@ function CompanionClient:system_info_content()
   }
 end
 
--- tvOS can do without these, so a rejection moves on rather than stalling startup.
 function CompanionClient:send_startup_request(identifier, content)
   return self:send_opack(identifier, content, 2, function()
     self:send_next_startup_step()
@@ -317,14 +312,11 @@ function CompanionClient:send_keepalive()
   if not self:is_ready_for_commands() then return false end
   self.keepalive_sent_at_ms = self:now_ms()
   local ok, err = pcall(function()
-    -- Any response, even a rejection, proves the Apple TV is alive.
     self:send_opack("_systemInfo", self:system_info_content(), 2, nil, function(message)
       Log.debug("Companion keepalive rejected: " .. tostring(message and message._em))
     end)
   end)
   if not ok then
-    -- Leave keepalive_sent_at_ms set; the next tick tears down on the
-    -- unanswered probe.
     Log.debug("Companion keepalive send failed: " .. tostring(err))
     return false
   end
@@ -412,7 +404,6 @@ function CompanionClient:start_session()
       " generation=" .. tostring(Companion.session_generation))
     self:send_next_startup_step()
   end, function(message)
-    -- Raised so the receive path closes the socket and the next command reconnects.
     error("_sessionStart rejected: " .. tostring(message._em))
   end, request)
   return request
@@ -471,7 +462,6 @@ function CompanionClient:subscribe_initial_events()
   for _, event in ipairs({ "_iMC", "SystemStatus", "TVSystemStatus" }) do
     self:send_opack("_interest", { _regEvents = OPACK.array({ event }) }, 1)
   end
-  -- Newer tvOS may refuse this; the events above still report the next change.
   self:send_opack("FetchAttentionState", {}, 2, nil, function(message)
     Log.debug("FetchAttentionState refused: " .. tostring(message._em))
   end)
@@ -486,7 +476,6 @@ function CompanionClient:receive(data)
       " encrypted_session=" .. tostring(self.session ~= nil))
   end
   while true do
-    -- Both decoders read the same 4-byte header, so one check covers both.
     local oversized = CompanionFrame.oversized_frame_error(self.buffer,
       Companion.max_frame_bytes, "Companion receive")
     if oversized then
@@ -500,8 +489,6 @@ function CompanionClient:receive(data)
       frame, self.buffer = CompanionFrame.try_decode(self.buffer)
     end
     if not frame then
-      -- Unreachable given the header check above; here so a framing bug
-      -- degrades to a reconnect instead of unbounded memory.
       enforce_buffer_limit(self, "buffer", Companion.max_frame_bytes, "Companion receive buffer")
       if Log.is_debug() then
         Log.debug("Companion receive waiting for complete frame: buffer_len=" .. tostring(#self.buffer))
@@ -529,7 +516,6 @@ end
 function CompanionClient:handle_pair_verify_frame(frame)
   if frame.frame_type ~= CompanionFrame.PV_NEXT then return false end
 
-  -- Raised so the receive path closes the socket.
   local code = PairVerify.error_code(frame.payload)
   if code then
     self.pairing_rejected = code == PairVerify.ERROR_AUTHENTICATION
@@ -631,7 +617,6 @@ function CompanionClient:handle_response(message)
     message._i = pending.identifier
   end
   if message._em ~= nil then
-    -- One refused command says nothing about the session, so its state stays put.
     Log.error("Companion command failed: " .. tostring(pending.identifier) .. ": " .. tostring(message._em))
     if pending.on_error then pending.on_error(message) end
   elseif pending.on_response then
@@ -758,8 +743,6 @@ function CompanionClient:send_or_queue_opack(identifier, content, message_type, 
     return self:send_opack(identifier, content, message_type, options.on_response, options.on_error, request)
   end
   if options.no_queue then
-    -- Point-in-time: replaying this after a later reconnect could clobber
-    -- whatever the user has since put on screen. Let the caller's retry decide.
     Log.debug("Companion request not queued (point-in-time): " .. tostring(identifier) ..
       "; session not ready")
     if self:needs_reconnect() and not self.connecting then

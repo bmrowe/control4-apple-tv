@@ -1,13 +1,8 @@
--- ChaCha20-Poly1305, X25519, Ed25519 and SRP arithmetic, for where lua-openssl has no route.
-
 local shared = require("apple_tv.shared")
 local has_c4, Log, Bytes = shared.has_c4, shared.Log, shared.Bytes
 
 local Bit32 = {}
 do
-  -- Director always provides a bit module; there is deliberately no pure-Lua
-  -- substitute. The one we used to fall back on ran ChaCha20 ~30-47x slower
-  -- while logging nothing, and refusing to load is easier to diagnose.
   local ops = bit32 or bit
   assert(ops, "Apple TV driver requires a native bit library (bit32 or bit); " ..
     "Director normally provides one. ChaCha20 cannot run without it.")
@@ -36,8 +31,6 @@ local function _le32_words(s, n)
   return w
 end
 
--- One ChaCha20 block into ks[0..15] as unsigned words. State lives in locals,
--- not tables: ~4x faster interpreted.
 local function _chacha_block(ks, k, ctr, nw)
   local M = _U32
   local s0, s1, s2, s3 = 0x61707865, 0x3320646e, 0x79622d32, 0x6b206574
@@ -155,7 +148,6 @@ function ChaCha20Poly1305Pure.poly1305_mac(msg, one_time_key)
     c = floor(h0 / B22); h0 = h0 - c * B22; h1 = h1 + c
     pos = pos + 16
   end
-  -- fold bits >= 130 back in, carry fully, then subtract p if h >= p
   local c = floor(h5 / B20); h5 = h5 - c * B20; h0 = h0 + c * 5
   c = floor(h0 / B22); h0 = h0 - c * B22; h1 = h1 + c
   c = floor(h1 / B22); h1 = h1 - c * B22; h2 = h2 + c
@@ -173,7 +165,6 @@ function ChaCha20Poly1305Pure.poly1305_mac(msg, one_time_key)
   if g5 >= B20 then
     h0, h1, h2, h3, h4, h5 = g0, g1, g2, g3, g4, g5 - B20
   end
-  -- tag = (h + s) mod 2^128
   local o0 = h0 + (h1 % 1024) * B22 + _le32(key, 17)
   local o1 = floor(h1 / 1024) + (h2 % B20) * 4096 + _le32(key, 21) + floor(o0 / _U32)
   local o2 = floor(h2 / B20) + h3 * 4 + (h4 % 256) * 16777216 + _le32(key, 25) + floor(o1 / _U32)
@@ -222,8 +213,7 @@ local _OTK_ZEROS = string.rep("\0", 32)
 -- Poly1305 is linear in its blocks, so the AAD-less native AEAD can MAC our
 -- (aad, ct): swap the last two data blocks a, b for x, y with
 -- x*r + y == a*r + b + (L - L')/r (mod 2^130-5), L' being the (0, |C|) length
--- block native appends. On the Core 5 under Lua 5.1 it costs ~0.25 ms flat to
--- 1 KB vs ~0.1 ms + 0.6 us/byte for Lua Poly1305, crossing near 300 B.
+-- block native appends. Lua Poly1305 is faster below about 300 bytes.
 ChaCha20Poly1305Pure.NATIVE_TAG_MIN_BYTES = 320
 
 local function _resolve_native_tag()
@@ -344,7 +334,6 @@ function ChaCha20Poly1305Pure.decrypt(key, nonce, ciphertext_and_tag, aad)
   return ChaCha20Poly1305Pure.chacha20(key, nonce, 1, ciphertext)
 end
 
--- SRP-6a with HAP parameters: RFC 3526 3072-bit prime, g=5, SHA-512.
 local SRP = {}
 
 SRP.N_BYTES = Bytes.from_hex(
@@ -365,21 +354,17 @@ SRP.N_BYTES = Bytes.from_hex(
   "BBE117577A615D6C770988C0BAD946E208E24FA074E5AB31" ..
   "43DB5BFCE0FD108E4B82D120A93AD2CAFFFFFFFFFFFFFFFF"
 )
-SRP.N = nil            -- bn, built lazily in SRP.init()
-SRP.g = nil            -- bn, built lazily in SRP.init()
+SRP.N = nil
+SRP.g = nil
 SRP._initialized = false
 SRP._k_bytes = nil
 
--- Pure-Lua X25519 (RFC 7748) over GF(2^255-19).
--- Used because Control4's lua-openssl pkey.derive rejects Curve25519/OKP keys.
 local X25519Pure = {}
 
--- 25519 field arithmetic on native openssl.bn (p = 2^255-19). Fast enough that
--- Ed25519 needs no fixed-base tables, sparing multi-MB of resident Lua tables.
-local _bn                              -- openssl.bn (lazy)
-local _P, _L, _D, _D2, _A24            -- curve constants (bn)
-local _F0, _F1                         -- field 0/1 (bn)
-local _B, _IDENT                       -- Ed25519 base point / identity (extended)
+local _bn
+local _P, _L, _D, _D2, _A24
+local _F0, _F1
+local _B, _IDENT
 local _POW2B = { [0] = 1, 2, 4, 8, 16, 32, 64, 128 }
 
 local function fadd(a, b) return _bn.addmod(a, b, _P) end
@@ -388,7 +373,6 @@ local function fmul(a, b) return _bn.mulmod(a, b, _P) end
 local function fsqr(a) return _bn.sqrmod(a, _P) end
 local function finv(a) return _bn.invmod(a, _P) end
 
--- 32-byte little-endian <-> bn
 local function le_to_bn(s) return _bn.text((s:reverse())) end
 local function bn_to_le(v, len)
   len = len or 32
@@ -398,7 +382,6 @@ local function bn_to_le(v, len)
   return (be:reverse())
 end
 
--- Recover x from y with the given low-bit sign. Returns a bn, or nil.
 local function _recover_x(y, sign)
   local y2 = fsqr(y)
   local u = fsub(y2, _F1)
@@ -416,7 +399,6 @@ local function _recover_x(y, sign)
   return x
 end
 
--- Build all bn constants once (needs openssl; controller always has it).
 local function _ensure_curve()
   if _P then return _bn, _P, _L end
   local ok, ossl = pcall(require, "openssl")
@@ -436,12 +418,10 @@ local function _ensure_curve()
   return _bn, _P, _L
 end
 
--- Bit t of a 32-byte little-endian scalar.
 local function _le_bit(bytes, t)
   return math.floor((bytes[math.floor(t / 8) + 1] or 0) / _POW2B[t % 8]) % 2
 end
 
--- ===== X25519 (Montgomery ladder, RFC 7748) =====
 function X25519Pure.mul(k_bytes, u_bytes)
   _ensure_curve()
   local ub = { u_bytes:byte(1, 32) }
@@ -477,14 +457,11 @@ function X25519Pure.mul(k_bytes, u_bytes)
     z2 = fmul(e, fadd(aa, fmul(_A24, e)))
   end
   if swap == 1 then x2, x3 = x3, x2; z2, z3 = z3, z2 end
-  -- A low-order / degenerate peer point yields z2 == 0, where finv() has no
-  -- inverse and would throw. RFC 7748 defines the shared output as all-zeros
-  -- here, so return that instead of crashing the pairing thread.
+  -- RFC 7748: a low-order peer point gives an all-zero output, and finv(0) would throw.
   if _bn.iszero(z2) then return string.rep("\0", 32) end
   return bn_to_le(fmul(x2, finv(z2)), 32)
 end
 
--- Base point u=9 in little-endian
 X25519Pure.BASE_POINT = string.char(9) .. string.rep("\0", 31)
 
 local Ed25519Pure = {}
@@ -509,16 +486,12 @@ local function _sha512_bytes(data)
   assert(ctx, "SHA-512 not available in openssl.digest")
   ctx:update(data)
   local digest = ctx:final()
-  -- Some lua-openssl builds return the digest as a hex string; normalize to raw.
   if type(digest) == "string" and #digest == 128 then
     digest = (digest:gsub("..", function(cc) return string.char(tonumber(cc, 16)) end))
   end
   return digest
 end
 
--- Ed25519 (RFC 8032) on native openssl.bn. Extended twisted-Edwards coordinates,
--- variable-base double-and-add scalar multiplication (no precomputed tables),
--- point decompression via bn.sqrtmod. SHA-512 stays native via _sha512_bytes.
 local function _point_add(pp, qp)
   local a = fmul(fsub(pp.Y, pp.X), fsub(qp.Y, qp.X))
   local b = fmul(fadd(pp.Y, pp.X), fadd(qp.Y, qp.X))
@@ -545,7 +518,6 @@ local function _point_double(pp)
   return { X = fmul(e, f), Y = fmul(g, h), Z = fmul(f, g), T = fmul(e, h) }
 end
 
--- 0..15 multiples of a point, for 4-bit fixed-window scalar multiplication
 local function _point_window(point)
   local t = { [0] = _IDENT, point }
   for i = 2, 15 do t[i] = _point_add(t[i - 1], point) end
@@ -560,8 +532,6 @@ local function _nibble(bytes, j)
   return math.floor(b / 16)
 end
 
--- sum of [s]P over (window, 32-byte LE scalar) pairs, sharing the doublings
--- (Shamir's trick when given two pairs)
 local function _multi_scalar_mult(pairs)
   local digits = {}
   for i = 1, #pairs do digits[i] = { pairs[i][2]:byte(1, 32) } end
@@ -632,7 +602,6 @@ local function _clamp(h32)
   return table.concat(o)
 end
 
--- hash (64-byte LE) reduced mod L
 local function _hash_scalar(bytes64)
   return _bn.mod(le_to_bn(bytes64), _L)
 end
@@ -682,7 +651,6 @@ function Ed25519Pure.verify(public_key, signature, message)
   local S = le_to_bn(signature:sub(33, 64))
   if _bn.compare(S, _L) >= 0 then return false end
   local k = _hash_scalar(_sha512_bytes(R .. public_key .. message))
-  -- [S]B == R + [k]A, checked as [S]B + [k](-A) == R in one shared pass
   local neg_a = { X = fsub(_F0, A.X), Y = A.Y, Z = A.Z, T = fsub(_F0, A.T) }
   _B_WINDOW = _B_WINDOW or _point_window(_B)
   local sum = _multi_scalar_mult({
@@ -705,7 +673,6 @@ local function srp_xor_bytes(a, b)
   return table.concat(out)
 end
 
--- SRP-3072 bignums run on native openssl.bn (powmod / mulmod / submod).
 local function _srp_bn()
   _ensure_curve()
   return _bn
@@ -746,7 +713,6 @@ function SRP.compute_session_key(B_bytes, a_bytes, x, u)
   local bn = _srp_bn()
   local N = SRP.N
   local B_big = bn.text(B_bytes)
-  -- RFC 5054 2.6: abort if B % N == 0 or u == 0.
   if bn.iszero(bn.mod(B_big, N)) then error("SRP: server public value B is 0 mod N", 2) end
   if bn.iszero(u) then error("SRP: scrambling parameter u is 0", 2) end
   local a = bn.text(a_bytes)

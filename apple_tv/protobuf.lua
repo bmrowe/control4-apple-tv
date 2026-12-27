@@ -1,5 +1,3 @@
--- The MediaRemote messages carried over the AirPlay tunnel.
-
 local Bytes = require("apple_tv.shared").Bytes
 local codecs = require("apple_tv.codecs")
 local decode_float32_le, decode_float64_le = codecs.decode_float32_le, codecs.decode_float64_le
@@ -136,8 +134,6 @@ function PB.scan(data)
   return fields
 end
 
--- Indexed by field number, so reading several fields scans the bytes once.
--- Malformed data reads as a message with no fields.
 function PB.message(data)
   if type(data) ~= "string" then return nil end
   local message = {}
@@ -154,7 +150,6 @@ function PB.message(data)
   return message
 end
 
--- message is a PB.message, or raw bytes for a one-off read.
 function PB.first_field(message, field, wire)
   if type(message) == "string" then message = PB.message(message) end
   for _, item in ipairs(message[field] or {}) do
@@ -252,7 +247,6 @@ function PB.copy_content_metadata(data, target)
   if album and album ~= "" then target.album = album end
 end
 
--- The playing item: the one flagged isCurrentlyPlaying, else the one at location
 function PB.current_queue_item(queue)
   if not queue then return nil end
   local items = {}
@@ -268,7 +262,6 @@ function PB.current_queue_item(queue)
   return items[(PB.varint_field(queue, 1) or 0) + 1] or items[1]
 end
 
--- artworkIdentifier is usually an image URL template ({w}x{h}{c}.{f})
 function PB.artwork_url(value)
   if type(value) ~= "string" or not value:match("^https?://") then return nil end
   return (value:gsub("{w}", "600"):gsub("{h}", "600"):gsub("{c}", "bb"):gsub("{f}", "jpg"))
@@ -375,7 +368,6 @@ function PB.describe_protocol_message(data)
   return table.concat(parts, " ")
 end
 
--- Takes a PB.message, or raw bytes.
 function PB.extract_protocol_update(message)
   if type(message) == "string" then message = PB.message(message) end
   local message_type = PB.varint_field(message, 1)
@@ -386,7 +378,6 @@ function PB.extract_protocol_update(message)
     local bundle = PB.string_field(client, 2)
     local name = PB.string_field(client, 7)
     -- Some apps ship with their bundle id left as "$(PRODUCT_BUNDLE_IDENTIFIER)".
-    -- A blank name still replaces the last app, and shows as "Apple TV".
     if bundle and bundle:match("^%$%(.*%)$") then
       bundle = nil
       update.app_name = ""
@@ -429,7 +420,6 @@ function PB.extract_protocol_update(message)
     local inner = PB.submessage(message, message_type == 46 and 50 or 59)
     copy_client(PB.submessage(inner or {}, 1))
   elseif message_type == 56 then
-    -- UpdateContentItem patches fields of an item already announced
     local inner = PB.submessage(message, 60)
     local item = PB.submessage(inner or {}, 1)
     if item then

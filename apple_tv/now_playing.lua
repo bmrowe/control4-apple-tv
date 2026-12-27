@@ -1,5 +1,3 @@
--- Playback state, variables, events and what Navigators show.
-
 local shared = require("apple_tv.shared")
 local Driver, C4Driver, has_c4, Log = shared.Driver, shared.C4Driver, shared.has_c4, shared.Log
 local Storage = require("apple_tv.storage").Storage
@@ -44,8 +42,6 @@ end
 local DISPLAY_STATES = { "Asleep", "Screensaver", "Awake", "Home Screen" }
 local DISPLAY_EVENTS = { [2] = "Screensaver Started", [4] = "Home Screen Shown" }
 
--- The first report after a driver load is the starting point, not news.
--- Kept across reconnects so a wake from deep sleep still fires Powered On.
 function C4Driver.set_attention_state(state)
   local display = DISPLAY_STATES[state]
   if not display or state == Companion.attention_state then return end
@@ -92,7 +88,6 @@ local NOW_PLAYING_FIELDS = { "title", "artist", "album", "series", "item_id", "a
 local PLAY_STATE_NAMES = { [0] = "Unknown", "Playing", "Paused", "Stopped", "Interrupted", "Seeking" }
 local PROXY_PLAY_STATES = { "PLAY", "PAUSE", "STOP", "PAUSE", "PLAY" }
 local PROXY_PLAY_EVENTS = { PLAY = "Playback Started", PAUSE = "Playback Paused", STOP = "Playback Stopped" }
--- The voice build installs as appleTV.c4z, so asset URLs follow the file name.
 function C4Driver.asset_url(path)
   if not C4Driver.file_stem and has_c4() and C4.GetDriverFileName then
     local ok, file = pcall(C4.GetDriverFileName, C4)
@@ -112,15 +107,10 @@ local function send_to_player_proxy(command, params, ...)
   send_to_player_proxy_binding(PLAYER_PROXY, command, params, ...)
 end
 
--- media_service build: Halo and iOS draw now playing (queue, room bar) only for
--- this proxy. Its hidden output feeds the App Switcher, whose HDMI out the
--- TV or receiver binds to, as in the Xbox driver.
 local MSP = { proxy = PLAYER_PROXY, switch = 5002, switch_input = 1002, icon_queue = {},
   icon_queued = {}, icon_missing = {}, proxy_ids = {} }
 C4Driver.MSP = MSP
 
--- These are fixed while the driver runs, and asking Director again for each
--- room made one title change cost hundreds of calls in a large project.
 function MSP.forget_lookups()
   MSP.proxy_ids = {}
   C4Driver.is_media_service = nil
@@ -243,7 +233,6 @@ function MSP.now_playing()
     album = "", app = app_name, image = app_art }
 end
 
--- The Now Playing screen reads its art from the queue item's ImageUrl.
 function MSP.publish_queue(np, nav_id, room_id)
   local item = "<item>" .. MSP.tag("id", 1) .. MSP.tag("mediatype", "music") .. MSP.tag("Title", np.title) ..
     MSP.tag("SubTitle", np.subtitle) .. MSP.tag("ImageUrl", np.image) ..
@@ -287,7 +276,6 @@ function MSP.publish(force)
   MSP.publish_dashboard()
 end
 
--- One Apple TV message can change the app, title and play state together.
 function MSP.publish_once(apply)
   MSP.holding = true
   local ok, err = pcall(apply)
@@ -304,7 +292,6 @@ function MSP.room_source_changed(room_id, device_id)
   end
 end
 
--- Opening an app from a room's screen also switches that room to the Apple TV.
 function MSP.put_room_on_device(room_id)
   room_id = tonumber(room_id)
   local own = MSP.proxy_id(MSP.proxy)
@@ -319,7 +306,6 @@ function MSP.put_room_on_device(room_id)
   C4:SendToDevice(room_id, "SELECT_VIDEO_DEVICE", { deviceid = own })
 end
 
--- App icons come from the App Store lookup; Apple's own apps aren't listed.
 function MSP.artwork(data, field)
   local url = tostring(data or ""):match('"' .. field .. '"%s*:%s*"([^"]+)"')
   return url and (url:gsub("\\/", "/"):gsub("%d+x%d+bb", "300x300bb"))
@@ -413,7 +399,6 @@ function MSP.room_selected()
   pcall(C4Driver.ensure_airplay_monitor_for_room, "room selected")
 end
 
--- Navigator requests, then remote keys through the shared proxy handler.
 function MSP.proxy_command(command, params, args)
   params = params or {}
   if command == "Browse" then
@@ -465,8 +450,7 @@ function MSP.switch_command(command, params)
   return C4MiniApps.handle_proxy_command(MSP.switch, command, params)
 end
 
--- Navigators (tested on Halo and iOS) don't draw media info for a media_player
--- device; it is sent anyway for UIs that might.
+-- Halo and iOS ignore this for a media_player device; other UIs may not.
 function C4Driver.publish_now_playing()
   local media_service = C4Driver.media_service()
   if media_service then MSP.publish() end
@@ -496,7 +480,6 @@ function C4Driver.publish_now_playing()
   end
 end
 
--- MRP PlaybackState: Unknown is not news, Interrupted reads as paused
 function C4Driver.set_playback_state(state)
   if state == 0 or state == Companion.playback_state then return end
   local stop_changed = (state == 3) ~= (Companion.playback_state == 3)
@@ -592,7 +575,6 @@ function C4Driver.apply_airplay_mrp_update(update)
   elseif update.title or update.artist or update.album then
     local now_playing = {}
     for _, field in ipairs(NOW_PLAYING_FIELDS) do now_playing[field] = update[field] end
-    -- a state update for the same item can omit the artwork it announced
     if update.item_id and update.item_id == current.item_id then
       now_playing.artwork_url = now_playing.artwork_url or current.artwork_url
     end

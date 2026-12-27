@@ -1,5 +1,3 @@
--- The crypto provider: native lua-openssl where it works, primitives.lua where it does not.
-
 local shared = require("apple_tv.shared")
 local has_c4, clock_ms, Log, Bytes = shared.has_c4, shared.clock_ms, shared.Log, shared.Bytes
 local TLV8 = require("apple_tv.codecs").TLV8
@@ -140,11 +138,8 @@ local function openssl_assert(value, err, label)
   return value
 end
 
--- lua-openssl 0.8.5 refuses X25519 derive, but curve25519 maps onto curves it
--- does handle. Keygen: an RFC 8410 X25519 key imports and exports its public
--- key, as Ed25519's does. Shared secret: ECDH on Wei25519 (x = u + A/3)
--- from explicit-parameter DER keys. Each half is adopted only if it passes its
--- known answers; twist and low-order peers fall back to the ladder.
+-- lua-openssl 0.8.5 refuses X25519 derive, so this runs ECDH on the equivalent
+-- Wei25519 curve (x = u + A/3). Twist and low-order peers fall back to the ladder.
 local function _resolve_native_x25519()
   local ok, openssl = pcall(require, "openssl")
   if not ok or type(openssl) ~= "table" or type(openssl.pkey) ~= "table" then return false end
@@ -199,7 +194,6 @@ local function _resolve_native_x25519()
       seq(der(0x04, be32(wa)), der(0x04, be32(wb))), der(0x04, G), int(be32(_L)), int("\8"))
     local spki = seq(Bytes.from_hex("06072a8648ce3d0201"), params)
     local function shared(k, u_bytes)
-      -- a compressed point off the curve (u on the twist) fails to import
       local peer = read(seq(spki, der(0x03, "\0\2" .. be32(fadd(u_of(u_bytes), a3)))), false, "der")
       if not peer then return nil end
       -- the unchecked G stands in for k*G, which d2i would otherwise compute
@@ -256,9 +250,7 @@ function OpenSSLCrypto._derive_x25519(private_key, server_public_key)
   return X25519Pure.mul(private_key, server_public_key)
 end
 
--- lua-openssl 0.8.5 refuses pkey.new("ed25519") but imports RFC 8410 DER keys
--- and signs via EVP_DigestSign with no digest. Adopted only if it reproduces
--- RFC 8032 test 1 and rejects a tampered signature and message.
+-- lua-openssl 0.8.5 refuses pkey.new("ed25519") but imports RFC 8410 DER keys.
 local function _resolve_native_ed25519()
   local ok, openssl = pcall(require, "openssl")
   if not ok or type(openssl) ~= "table" then return false end
@@ -318,9 +310,6 @@ end
 
 function OpenSSLCrypto._sign_ed25519(private_key_bytes, data, public_key)
   local expanded = OpenSSLCrypto._expanded_ed25519_private_key(private_key_bytes)
-  -- Ed25519 binds A into k = H(R || A || M), so a public key disagreeing with
-  -- the scalar can only produce signatures that fail: corrupt credentials, not
-  -- an alternate key.
   assert(not public_key or public_key == expanded.public_key,
     "Ed25519 public key does not match private key")
   if OpenSSLCrypto.ed25519_backend() == "native" then
@@ -392,8 +381,6 @@ function OpenSSLCrypto.decrypt(input_key, ciphertext, aad, nonce)
   return OpenSSLCrypto._chacha20_poly1305_decrypt(input_key, nonce, ciphertext, aad)
 end
 
--- One-shot openssl.hmac.hmac, adopted only if it reproduces RFC 4231 test 2
--- and an empty-key answer (HKDF salts can be empty).
 local function _resolve_native_hmac()
   local ok, openssl = pcall(require, "openssl")
   local hmac = ok and type(openssl) == "table" and type(openssl.hmac) == "table" and openssl.hmac.hmac
@@ -458,7 +445,6 @@ function OpenSSLCrypto.random_bytes(n)
     return bytes
   end
 
-  -- One unbuffered handle for the driver's lifetime; reopened once if it fails.
   for _ = 1, 2 do
     if not OpenSSLCrypto._urandom then
       local file, err = io.open("/dev/urandom", "rb")
@@ -541,8 +527,6 @@ end
 
 function OpenSSLCrypto.self_test(progress)
   progress = progress or function() end
-  -- Vectors go through the production entry points, so this checks whichever
-  -- backend (native or Lua) each primitive resolved to.
   progress("crypto self-test: X25519 RFC 7748 started")
   local x_alice_priv = Bytes.from_hex(
     "77076d0a7318a57d3c16c17251b26645" ..
@@ -597,9 +581,6 @@ function OpenSSLCrypto.self_test(progress)
   assert(hkdf == expected_hkdf, "HKDF-SHA512 vector failed")
   progress("crypto self-test: HKDF-SHA512 passed")
 
-  -- Exercise the actual SRP production path (SRP.compute_A -> bn.powmod on the
-  -- 3072-bit modulus), not a self-test-only helper. With generator g=5 and
-  -- exponent a=3, A = g^a mod N = 125 (the modulus is far larger than 125).
   progress("crypto self-test: native SRP compute_A started")
   local srp_A = SRP.compute_A(string.rep("\0", 31) .. string.char(3))
   assert(srp_A == string.rep("\0", 383) .. string.char(125), "native SRP compute_A failed")
