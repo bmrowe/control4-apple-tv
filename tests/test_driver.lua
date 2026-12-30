@@ -4627,7 +4627,7 @@ function tests.app_list_current_app_and_now_playing_are_published()
   local path = Driver.PB.field_message(2, client)
   local now_playing = Driver.PB.field_string(2, "Channel 12") .. Driver.PB.field_string(9, "Live TV")
   local state = Driver.PB.field_message(1, now_playing) ..
-    Driver.PB.field_varint(6, 2) ..
+    Driver.PB.field_varint(6, 1) ..
     Driver.PB.field_message(9, path)
   local message = Driver.PB.field_varint(1, 4) ..
     Driver.PB.field_string(2, "state-id") ..
@@ -7223,6 +7223,214 @@ function tests.airplay_data_channel_accepts_large_frames_and_refuses_absurd_ones
   assert_eq(ok, false, "a frame over the limit is refused")
 end
 
+local YOUTUBE, NETFLIX = "com.google.ios.youtube", "com.netflix.Netflix"
+
+local function with_players(body)
+  local PB, C4Driver = Driver.PB, Driver.C4Driver
+  local function client(bundle) return bundle and PB.field_string(2, bundle) or "" end
+  local function path(bundle, player)
+    return PB.field_message(2, client(bundle)) .. PB.field_message(3, PB.field_string(1, player or "main"))
+  end
+  local function receive(kind, field, inner)
+    local update = PB.extract_protocol_update(PB.field_varint(1, kind) .. PB.field_message(field, inner))
+    if update then C4Driver.handle_airplay_mrp_update(update) end
+  end
+  local tv = {
+    active = function(bundle) receive(46, 50, PB.field_message(1, client(bundle))) end,
+    active_player = function(bundle, player) receive(47, 51, PB.field_message(1, path(bundle, player))) end,
+    removed = function(bundle) receive(53, 57, PB.field_message(1, client(bundle))) end,
+    client_info = function(bundle) receive(55, 59, PB.field_message(1, client(bundle))) end,
+    state = function(bundle, title, state, player)
+      receive(4, 9, (title and PB.field_message(1, PB.field_string(9, title)) or "") ..
+        PB.field_varint(6, state) .. PB.field_message(9, path(bundle, player)))
+    end,
+  }
+  with_msp_c4(function(env, sent, events)
+    Driver.Companion.current_app = nil
+    local app_list = Driver.Companion.app_list
+    Driver.Companion.app_list = { [YOUTUBE] = "YouTube", [NETFLIX] = "Netflix" }
+    local saved, clock = C4Driver.now_ms, 100000
+    C4Driver.now_ms = function() return clock end
+    function tv.wait(ms) clock = clock + ms end
+    function tv.card()
+      local bars = sent("UPDATE_MEDIA_INFO", 5001)
+      return bars[#bars].params.LINE1
+    end
+    local ok, err = pcall(body, tv, env, events)
+    C4Driver.now_ms = saved
+    Driver.Companion.app_list = app_list
+    if not ok then error(err, 0) end
+  end)
+end
+
+function tests.a_background_app_does_not_replace_now_playing()
+  with_players(function(tv)
+    tv.active(NETFLIX)
+    tv.state(NETFLIX, "Stranger Things", 1)
+    tv.state(YOUTUBE, "Golf Highlights", 2)
+    tv.client_info(YOUTUBE)
+    assert_eq(tv.card(), "Stranger Things", "card")
+    assert_eq(Properties["Current App"], "Netflix | " .. NETFLIX, "current app")
+    assert_eq(Properties["Play State"], "Playing", "play state")
+  end)
+end
+
+function tests.an_app_without_a_title_replaces_the_last_apps_title()
+  with_players(function(tv)
+    tv.active(YOUTUBE)
+    tv.state(YOUTUBE, "Golf Highlights", 1)
+    tv.active(NETFLIX)
+    tv.state(NETFLIX, nil, 1)
+    tv.state(YOUTUBE, "Golf Highlights", 2)
+    assert_eq(tv.card(), "Netflix", "card names the app")
+    assert_eq(Properties["Now Playing"], "", "old title cleared")
+    tv.active(YOUTUBE)
+    assert_eq(tv.card(), "Golf Highlights", "going back restores its own title")
+    assert_eq(Properties["Play State"], "Paused", "and its own play state")
+  end)
+end
+
+function tests.launching_an_app_drops_the_last_apps_title_until_it_plays_again()
+  with_players(function(tv)
+    tv.active(YOUTUBE)
+    tv.state(YOUTUBE, "Golf Highlights", 1)
+    Driver.Companion.launch.pending = { target = NETFLIX, attempts = 1 }
+    Driver.C4Driver.confirm_launch(NETFLIX, "ack")
+    assert_eq(tv.card(), "Netflix", "launched app")
+    tv.state(YOUTUBE, "Golf Highlights", 1)
+    tv.state(YOUTUBE, "Golf Highlights", 2)
+    assert_eq(tv.card(), "Netflix", "late YouTube updates are ignored")
+    Driver.C4Driver.players.connection_reset()
+    tv.active(YOUTUBE)
+    tv.state(YOUTUBE, "Golf Highlights", 2)
+    assert_eq(tv.card(), "Netflix", "a reconnect does not bring it back")
+    tv.state(YOUTUBE, "Golf Highlights", 1)
+    assert_eq(tv.card(), "Golf Highlights", "playing again shows it")
+  end)
+end
+
+function tests.a_background_update_does_not_cancel_a_launch()
+  with_players(function(tv)
+    tv.active(YOUTUBE)
+    tv.state(YOUTUBE, "Golf Highlights", 1)
+    Driver.Companion.launch.pending = { target = NETFLIX, attempts = 1 }
+    tv.state(YOUTUBE, "Golf Highlights", 2)
+    assert(Driver.Companion.launch.pending, "still launching")
+    Driver.C4Driver.reset_launch("test")
+  end)
+end
+
+function tests.a_deep_link_into_the_playing_app_follows_its_new_title()
+  with_players(function(tv)
+    tv.active(YOUTUBE)
+    tv.state(YOUTUBE, "Golf Highlights", 1)
+    Driver.Companion.launch.pending = { target = "youtube://watch/abc", attempts = 1 }
+    Driver.C4Driver.confirm_launch("youtube://watch/abc", "ack")
+    tv.state(YOUTUBE, "Top Gear", 1)
+    assert_eq(tv.card(), "Top Gear", "new title")
+  end)
+end
+
+function tests.the_home_screen_drops_a_paused_title_but_not_a_playing_one()
+  with_players(function(tv)
+    local display = Driver.C4Driver.set_attention_state
+    tv.active(YOUTUBE)
+    tv.state(YOUTUBE, "Golf Highlights", 1)
+    display(4)
+    assert_eq(tv.card(), "Golf Highlights", "still playing")
+    display(3)
+    tv.state(YOUTUBE, "Golf Highlights", 2)
+    display(4)
+    assert_eq(tv.card(), "Apple TV", "paused title dropped")
+    display(3)
+    tv.state(YOUTUBE, "Golf Highlights", 2)
+    assert_eq(tv.card(), "Apple TV", "stays dropped in another app")
+    Driver.Companion.launch.pending = { target = NETFLIX, attempts = 1 }
+    Driver.C4Driver.confirm_launch(NETFLIX, "ack")
+    display(4)
+    assert_eq(tv.card(), "Netflix", "Home on the way to a launched app is ignored")
+    tv.wait(11000)
+    display(3)
+    display(4)
+    assert_eq(tv.card(), "Apple TV", "leaving it later is not")
+  end)
+end
+
+function tests.the_home_button_drops_a_paused_title()
+  with_players(function(tv)
+    local press = Driver.C4Driver.remote_button_action
+    local saved_button = Driver.Companion.button
+    Driver.Companion.button = function() return "sent" end
+    local ok, err = pcall(function()
+      Driver.Companion.attention_state = 3
+      local function home(held_ms)
+        press("HOME", "down")
+        tv.wait(held_ms)
+        press("HOME", "up")
+      end
+      tv.active(YOUTUBE)
+      tv.state(YOUTUBE, "Golf Highlights", 1)
+      tv.state(YOUTUBE, "Golf Highlights", 2)
+      home(1500)
+      assert_eq(tv.card(), "Golf Highlights", "a long press opens Control Center")
+      press("HOME", "double")
+      assert_eq(tv.card(), "Golf Highlights", "a double press opens the app switcher")
+      ReceivedFromProxy(5001, "MENU", { BEGIN = "3293226183", DEVICE_ID = "832" })
+      tv.wait(131)
+      ReceivedFromProxy(5001, "END_MENU", { DEVICE_ID = "832", DURATION = "131" })
+      assert_eq(tv.card(), "Apple TV", "paused title dropped")
+      tv.state(YOUTUBE, "Golf Highlights", 2)
+      assert_eq(tv.card(), "Apple TV", "stays dropped")
+      tv.state(YOUTUBE, "Golf Highlights", 1)
+      assert_eq(tv.card(), "Golf Highlights", "back when it plays again")
+
+      home(130)
+      assert_eq(tv.card(), "Golf Highlights", "kept while it still plays")
+      tv.wait(1000)
+      tv.state(YOUTUBE, "Golf Highlights", 2)
+      assert_eq(tv.card(), "Apple TV", "dropped when leaving pauses it")
+
+      tv.state(YOUTUBE, "Golf Highlights", 1)
+      press("HOME")
+      tv.wait(11000)
+      tv.state(YOUTUBE, "Golf Highlights", 2)
+      assert_eq(tv.card(), "Golf Highlights", "a later pause is not from Home")
+
+      Driver.Companion.attention_state = 2
+      press("HOME")
+      assert_eq(tv.card(), "Golf Highlights", "Home only wakes the screensaver")
+    end)
+    Driver.Companion.button = saved_button
+    Driver.Companion.held_button = nil
+    if not ok then error(err, 0) end
+  end)
+end
+
+function tests.a_removed_app_clears_now_playing()
+  with_players(function(tv)
+    tv.active(YOUTUBE)
+    tv.state(YOUTUBE, "Golf Highlights", 2)
+    tv.removed(YOUTUBE)
+    assert_eq(tv.card(), "Apple TV", "card")
+    assert_eq(Properties["Play State"], "Stopped", "play state")
+    tv.active(NETFLIX)
+    tv.active()
+    assert_eq(tv.card(), "Apple TV", "no now playing app")
+  end)
+end
+
+function tests.a_second_player_in_the_same_app_does_not_take_over()
+  with_players(function(tv)
+    tv.active(YOUTUBE)
+    tv.active_player(YOUTUBE, "main")
+    tv.state(YOUTUBE, "Golf Highlights", 1, "main")
+    tv.state(YOUTUBE, "Preview", 2, "preview")
+    assert_eq(tv.card(), "Golf Highlights", "main player")
+    tv.active_player(YOUTUBE, "preview")
+    assert_eq(tv.card(), "Preview", "the app switched players")
+  end)
+end
+
 local names = {}
 for name in pairs(tests) do
   names[#names + 1] = name
@@ -7235,6 +7443,7 @@ local failures = {}
 for _, name in ipairs(names) do
   local saved_c4, saved_properties, saved_debug = C4, Properties, DEBUGPRINT
   Driver.C4Driver.MSP.forget_lookups()
+  Driver.C4Driver.players.forget()
   local ok, err = pcall(tests[name])
   C4, Properties, DEBUGPRINT = saved_c4, saved_properties, saved_debug
 

@@ -127,6 +127,7 @@ function C4Driver.confirm_launch(target, reason)
   pending.confirmed = true
   Log.debug("launch confirmed (" .. tostring(reason) .. "): target=" .. tostring(target))
   Companion.set_current_app(target)
+  C4Driver.players.app_opened(target)
   C4Driver.publish_current_app()
   C4Driver.reset_launch("confirmed")
 end

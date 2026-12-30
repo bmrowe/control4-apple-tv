@@ -80,6 +80,8 @@ end
 
 local DOWN_ACTIONS = { down = true, press = true, start = true }
 local UP_ACTIONS = { up = true, release = true, stop = true }
+local TAP_ACTIONS = { [""] = true, single = true, singletap = true, tap = true }
+local LONGEST_HOME_TAP_MS = 700
 
 function C4Driver.max_hold_ms()
   local seconds = tonumber(Properties and Properties["Max Hold Time"]) or 10
@@ -101,6 +103,7 @@ function C4Driver.remote_button_action(hid, action, options)
     if Companion.held_button == hid then return nil end
     C4Driver.release_held_button("another button pressed")
     Companion.held_button = hid
+    Companion.held_at_ms = C4Driver.now_ms()
     if has_c4() and type(SetTimer) == "function" then
       pcall(SetTimer, Companion.hold_release_timer, C4Driver.max_hold_ms(), function()
         if C4Driver.release_held_button("no release within Max Hold Time") then
@@ -115,12 +118,18 @@ function C4Driver.remote_button_action(hid, action, options)
       Log.debug("HID release " .. hid .. " ignored: not held")
       return nil
     end
-    return { C4Driver.release_held_button("released") }
+    local released = C4Driver.release_held_button("released")
+    if hid == "HOME" and C4Driver.now_ms() - Companion.held_at_ms < LONGEST_HOME_TAP_MS then
+      C4Driver.players.home_pressed()
+    end
+    return { released }
   end
   if verb == "hold" or verb == "longpress" or verb == "long_press" then
     return C4Driver.button_hold(hid)
   end
-  return Companion.button_action(hid, action, options)
+  local sent = Companion.button_action(hid, action, options)
+  if hid == "HOME" and TAP_ACTIONS[verb] then C4Driver.players.home_pressed() end
+  return sent
 end
 
 local TRANSPORT = {

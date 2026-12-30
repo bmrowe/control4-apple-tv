@@ -19,6 +19,7 @@
 	<Item type="file" name="apple_tv/now_playing.lua" c4zDir = "apple_tv"/>
 	<Item type="file" name="apple_tv/voice.lua" c4zDir = "apple_tv"/>
 	<Item type="file" name="apple_tv/launch.lua" c4zDir = "apple_tv"/>
+	<Item type="file" name="apple_tv/players.lua" c4zDir = "apple_tv"/>
 	<Item type="file" name="apple_tv/airplay_monitor.lua" c4zDir = "apple_tv"/>
 	<Item type="file" name="apple_tv/buttons.lua" c4zDir = "apple_tv"/>
 	<Item type="file" name="apple_tv/connection.lua" c4zDir = "apple_tv"/>

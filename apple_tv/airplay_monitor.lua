@@ -164,6 +164,7 @@ function C4Driver.start_airplay_monitor(reason)
 
   local function start_monitor(port)
     C4Driver.close_airplay_control_client("starting AirPlay monitor")
+    C4Driver.players.connection_reset()
     AirPlay.port = port or AirPlay.port or 7000
     AirPlay.monitor_last_activity_ms = C4Driver.now_ms()
     C4Driver.set_airplay_monitor_state("CONNECTING")

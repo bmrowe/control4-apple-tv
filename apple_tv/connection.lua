@@ -155,6 +155,7 @@ function C4Driver.reset_pairing()
   Companion.app_list_rows = {}
   Companion.current_app = nil
   Companion.now_playing = {}
+  C4Driver.players.forget()
   Storage.save(Driver.state)
   C4Driver.update_property("Launch App", "")
   C4Driver.update_property_list("Launch App", { "" })

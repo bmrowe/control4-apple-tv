@@ -51,6 +51,7 @@ function C4Driver.set_attention_state(state)
   C4Driver.set_variable("DISPLAY_STATE", display)
   C4Driver.set_variable("POWERED_ON", state ~= 1)
   if C4Driver.MSP then C4Driver.MSP.publish() end
+  C4Driver.players.display_changed(state)
   if previous == nil then return end
   if (previous == 1) ~= (state == 1) then
     fire_event(state == 1 and "Powered Off" or "Powered On")
@@ -545,7 +546,25 @@ function C4Driver.handle_airplay_mrp_update(update)
   if type(update) ~= "table" then
     return
   end
-  MSP.publish_once(function() C4Driver.apply_airplay_mrp_update(update) end)
+  MSP.publish_once(function() C4Driver.players.update(update) end)
+end
+
+function C4Driver.merge_now_playing(current, update)
+  current = current or {}
+  local merged = {}
+  if update.partial then
+    if update.item_id and current.item_id and update.item_id ~= current.item_id then return nil end
+    for _, field in ipairs(NOW_PLAYING_FIELDS) do
+      merged[field] = update[field] ~= nil and update[field] or current[field]
+    end
+    return merged
+  end
+  if not (update.title or update.artist or update.album) then return nil end
+  for _, field in ipairs(NOW_PLAYING_FIELDS) do merged[field] = update[field] end
+  if update.item_id and update.item_id == current.item_id then
+    merged.artwork_url = merged.artwork_url or current.artwork_url
+  end
+  return merged
 end
 
 function C4Driver.apply_airplay_mrp_update(update)
@@ -557,27 +576,17 @@ function C4Driver.apply_airplay_mrp_update(update)
       name = Companion.app_name_for_bundle(identifier) or update.app_name or identifier,
     }
     C4Driver.publish_current_app()
-    C4Driver.note_current_app_observed(identifier)
+    local pending = Companion.launch.pending
+    if changed_app or (pending and pending.target == identifier) then
+      C4Driver.note_current_app_observed(identifier)
+    end
     if changed_app and not (update.title or update.artist or update.album) then
       Companion.now_playing = {}
       C4Driver.publish_now_playing()
     end
   end
-  local current = Companion.now_playing or {}
-  if update.partial then
-    if update.item_id == nil or current.item_id == nil or update.item_id == current.item_id then
-      for _, field in ipairs(NOW_PLAYING_FIELDS) do
-        if update[field] ~= nil then current[field] = update[field] end
-      end
-      Companion.now_playing = current
-      C4Driver.publish_now_playing()
-    end
-  elseif update.title or update.artist or update.album then
-    local now_playing = {}
-    for _, field in ipairs(NOW_PLAYING_FIELDS) do now_playing[field] = update[field] end
-    if update.item_id and update.item_id == current.item_id then
-      now_playing.artwork_url = now_playing.artwork_url or current.artwork_url
-    end
+  local now_playing = C4Driver.merge_now_playing(Companion.now_playing, update)
+  if now_playing then
     Companion.now_playing = now_playing
     C4Driver.publish_now_playing()
   end

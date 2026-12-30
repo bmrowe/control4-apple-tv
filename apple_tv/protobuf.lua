@@ -97,6 +97,8 @@ local PB_MESSAGE_TYPES = {
   [38] = "SET_CONNECTION_STATE_MESSAGE",
   [46] = "SET_NOW_PLAYING_CLIENT_MESSAGE",
   [47] = "SET_NOW_PLAYING_PLAYER_MESSAGE",
+  [53] = "REMOVE_CLIENT_MESSAGE",
+  [54] = "REMOVE_PLAYER_MESSAGE",
   [55] = "UPDATE_CLIENT_MESSAGE",
   [56] = "UPDATE_CONTENT_ITEM_MESSAGE",
   [58] = "UPDATE_PLAYER_MESSAGE",
@@ -377,6 +379,8 @@ function PB.extract_protocol_update(message)
     if not client then return end
     local bundle = PB.string_field(client, 2)
     local name = PB.string_field(client, 7)
+    local key = bundle and bundle ~= "" and bundle or name
+    if key and key ~= "" then update.client = key end
     -- Some apps ship with their bundle id left as "$(PRODUCT_BUNDLE_IDENTIFIER)".
     if bundle and bundle:match("^%$%(.*%)$") then
       bundle = nil
@@ -384,6 +388,13 @@ function PB.extract_protocol_update(message)
     end
     if bundle and bundle ~= "" then update.app_bundle = bundle end
     if name and name ~= "" then update.app_name = name end
+  end
+
+  local function copy_path(path)
+    if not path then return end
+    copy_client(PB.submessage(path, 2))
+    local player = PB.string_field(PB.submessage(path, 3) or {}, 1)
+    if player and player ~= "" then update.player = player end
   end
 
   local function copy_now_playing_info(info)
@@ -408,10 +419,7 @@ function PB.extract_protocol_update(message)
     end
     local playback_state = PB.varint_field(state, 6)
     if playback_state ~= nil then update.playback_state = playback_state end
-    local path = PB.submessage(state, 9)
-    if path then
-      copy_client(PB.submessage(path, 2))
-    end
+    copy_path(PB.submessage(state, 9))
   end
 
   if message_type == 4 then
@@ -419,6 +427,13 @@ function PB.extract_protocol_update(message)
   elseif message_type == 46 or message_type == 55 then
     local inner = PB.submessage(message, message_type == 46 and 50 or 59)
     copy_client(PB.submessage(inner or {}, 1))
+    update.event = message_type == 46 and "active_client" or "client_info"
+  elseif message_type == 47 or message_type == 54 then
+    copy_path(PB.submessage(PB.submessage(message, message_type == 47 and 51 or 58) or {}, 1))
+    update.event = message_type == 47 and "active_player" or "remove_player"
+  elseif message_type == 53 then
+    copy_client(PB.submessage(PB.submessage(message, 57) or {}, 1))
+    update.event = "remove_client"
   elseif message_type == 56 then
     local inner = PB.submessage(message, 60)
     local item = PB.submessage(inner or {}, 1)
@@ -426,13 +441,14 @@ function PB.extract_protocol_update(message)
       PB.copy_content_item(item, update, true)
       update.partial = true
     end
-    copy_client(PB.submessage(PB.submessage(inner or {}, 2) or {}, 2))
+    copy_path(PB.submessage(inner or {}, 2))
   elseif message_type == 72 then
     copy_state_like(PB.submessage(message, 75))
+    update.event = "client_info"
   end
 
   update.message_type = message_type
-  for _, key in ipairs({ "app_bundle", "app_name", "title", "artist", "album", "playback_state",
+  for _, key in ipairs({ "event", "app_bundle", "app_name", "title", "artist", "album", "playback_state",
       "artwork_url", "duration", "elapsed", "item_id" }) do
     if update[key] ~= nil then return update end
   end
