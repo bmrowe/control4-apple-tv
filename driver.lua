@@ -157,9 +157,6 @@ function C4Driver.late_init()
   C4Driver.add_variables()
   Voice.init()
   MSP.link_switch()
-  if C4Driver.media_service() and #MSP.rooms_watching() > 0 then
-    MSP.room_selected()
-  end
   MSP.publish(true)
   Log.debug("driver late init")
 end

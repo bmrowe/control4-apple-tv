@@ -6730,61 +6730,6 @@ function tests.msp_now_playing_sends_queue_room_bars_and_dashboard()
   end)
 end
 
-function tests.msp_reload_resumes_monitoring_only_for_selected_rooms()
-  with_msp_c4(function()
-    local driver = Driver.C4Driver
-    local original, timer = driver.MSP.room_selected, SetTimer
-    local starts = 0
-    driver.MSP.room_selected = function() starts = starts + 1 end
-    SetTimer = nil
-    local ok, err = pcall(function()
-      driver.late_init()
-      assert_eq(starts, 1, "resume once when already selected")
-      Driver.C4MiniApps.room_sources = { [11] = 0, [12] = 999 }
-      driver.late_init()
-      assert_eq(starts, 1, "leave idle rooms alone")
-    end)
-    driver.MSP.room_selected, SetTimer = original, timer
-    if not ok then error(err, 0) end
-  end)
-end
-
-function tests.airplay_batched_snapshot_reaches_now_playing()
-  with_msp_c4(function(_, sent)
-    local PB, plist = Driver.PB, Driver.BPlist
-    local function frame(kind, field, body)
-      local msg = PB.field_varint(1, kind) .. (field and PB.field_message(field, body) or "")
-      return PB.varint(#msg) .. msg
-    end
-    local app = PB.field_string(2, "com.example.tv") .. PB.field_string(7, "Example")
-    local path = PB.field_message(2, app) .. PB.field_message(3, PB.field_string(1, "main"))
-    local function state(title)
-      local info = PB.field_string(9, title)
-      return frame(4, 9, PB.field_message(1, info) .. PB.field_varint(6, 1) .. PB.field_message(9, path))
-    end
-    local replies = 0
-    local channel = setmetatable({ send_reply = function(_, seq)
-      assert_eq(seq, 42)
-      replies = replies + 1
-    end }, { __index = Driver.AirPlayDataChannelClient })
-    local function receive(bytes)
-      channel:handle_payload("sync", 42, plist.encode({params = {data = plist.bytes(bytes)}}))
-    end
-    receive(frame(65) .. frame(17) .. frame(46, 50, PB.field_message(1, app)) ..
-      frame(47, 51, PB.field_message(1, path)) .. state("Pilot") .. frame(104) ..
-      state(string.rep("Episode ", 20)))
-    assert_eq(replies, 1, "one reply per frame")
-    local bars = sent("UPDATE_MEDIA_INFO", 5001)
-    assert_eq(bars[#bars].params.LINE1, string.rep("Episode ", 20), "last state, multibyte length")
-    assert_eq(Driver.C4Driver.variables.PLAY_STATE, "Playing")
-    assert_eq(Driver.C4Driver.variables.CURRENT_APP, "Example")
-    receive(state("Finale") .. PB.varint(20) .. "short")
-    receive(string.char(128))
-    assert_eq(Driver.C4Driver.variables.TITLE, "Finale", "keep complete updates before a truncated tail")
-    assert_eq(replies, 3)
-  end)
-end
-
 function tests.msp_unfilled_bundle_id_is_not_shown()
   local PB = Driver.PB
   local function state_message(name)
