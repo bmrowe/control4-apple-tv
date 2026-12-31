@@ -108,7 +108,7 @@ local function send_to_player_proxy(command, params, ...)
   send_to_player_proxy_binding(PLAYER_PROXY, command, params, ...)
 end
 
-local MSP = { proxy = PLAYER_PROXY, switch = 5002, switch_input = 1002, icon_queue = {},
+local MSP = { proxy = PLAYER_PROXY, switch = 5002, direct = 5003, switch_input = 1002, direct_input = 1003, icon_queue = {},
   icon_queued = {}, icon_missing = {}, proxy_ids = {} }
 C4Driver.MSP = MSP
 
@@ -175,24 +175,31 @@ function MSP.link_switch()
     Log.error("cannot link the Apple TV to its App Switcher: a proxy is missing")
     return
   end
-  for _, link in ipairs({ { "video", 2002, MSP.switch_input }, { "audio", 4002, 3002 } }) do
-    local name, output, input = link[1], link[2], link[3]
+  local function ensure_link(source, name, output, input)
     local function linked()
       local ok, provider = pcall(C4.GetBoundProviderDevice, C4, switch, input)
-      return ok and tonumber(provider) == player
+      return ok and tonumber(provider) == source
     end
     if not linked() then
-      local ok, err = pcall(C4.Bind, C4, player, output, switch, input, "HDMI")
+      local ok, err = pcall(C4.Bind, C4, source, output, switch, input, "HDMI")
       Log.output("App Switcher " .. name .. " link: " ..
         (not ok and "failed, " .. tostring(err) or linked() and "connected" or "requested, not confirmed yet"))
     end
+  end
+  ensure_link(player, "video", 2002, MSP.switch_input)
+  ensure_link(player, "audio", 4002, 3002)
+  local direct = MSP.proxy_id(MSP.direct)
+  if direct then
+    ensure_link(direct, "direct video", 2003, MSP.direct_input)
+    ensure_link(direct, "direct audio", 4003, 3003)
   end
 end
 
 function MSP.is_own_device(device_id)
   device_id = tonumber(device_id)
   return device_id ~= nil and device_id ~= 0 and
-    (device_id == MSP.proxy_id(MSP.proxy) or device_id == MSP.proxy_id(MSP.switch))
+    (device_id == MSP.proxy_id(MSP.proxy) or device_id == MSP.proxy_id(MSP.switch) or
+     (MSP.direct_enabled() and device_id == MSP.proxy_id(MSP.direct)))
 end
 
 function MSP.rooms_watching()
@@ -287,7 +294,59 @@ function MSP.publish_once(apply)
   if not ok then error(err, 0) end
 end
 
+function MSP.direct_enabled()
+  local mode = Properties and Properties["Watch Menu Options"]
+  return (mode == "Both" or mode == "Direct Selection Only") and C4Driver.media_service()
+end
+
+function MSP.configure_watch(mode, initializing)
+  if not C4Driver.media_service() then return end
+  local player, direct = MSP.proxy_id(MSP.proxy), MSP.proxy_id(MSP.direct)
+  if not player then return end
+  if not direct and mode ~= "Apps Only" then
+    Log.error("Direct Watch source missing. Keeping the app picker available.")
+  end
+  local room = tonumber(C4:RoomGetId())
+  if not room or room <= 0 then
+    Log.error("Cannot find the Apple TV room. Set Watch visibility in the room's Navigator tab.")
+    return
+  end
+  local function show(id, visible)
+    C4:SendToDevice(room, "SET_DEVICE_HIDDEN_STATE", {
+      PROXY_GROUP = "OrderedWatchList", DEVICE_ID = id, IS_HIDDEN = not visible,
+    })
+  end
+  -- An Apps Only install may have intentionally hidden its picker.
+  if not initializing or mode ~= "Apps Only" then
+    show(player, not direct or mode ~= "Direct Selection Only")
+  end
+  if direct then show(direct, mode ~= "Apps Only") end
+  Log.output("Watch Menu Options: " .. mode .. " in room " .. room)
+end
+
+-- Let Director finish routing the direct source before returning remote control to
+-- the media service. A subsequent selection supersedes this one.
+local function direct_selected(room, source)
+  if not MSP.direct_enabled() then return end
+  local direct = MSP.proxy_id(MSP.direct)
+  if not direct or tonumber(source) ~= direct then return end
+  local timer = "AppleTV_direct_" .. room
+  local pending = C4MiniApps.active_handoff_timers
+  pending[timer] = true
+  SetTimer(timer, 500, function()
+    pending[timer] = nil
+    if not MSP.direct_enabled() or tonumber(C4MiniApps.room_sources[room]) ~= direct then return end
+    local ok, current = pcall(C4.GetDeviceVariable, C4, room, 1000)
+    local player = MSP.proxy_id(MSP.proxy)
+    if not ok or tonumber(current) ~= direct or not player then return end
+    C4:SendToDevice(room, "SELECT_VIDEO_DEVICE", { deviceid = player })
+    C4Driver.send_remote_button("WAKE")
+    C4MiniApps.verify_room_selection(room, player, "direct Watch selection")
+  end)
+end
+
 function MSP.room_source_changed(room_id, device_id)
+  direct_selected(room_id, device_id)
   if C4Driver.media_service() and MSP.is_own_device(device_id) then
     MSP.room_bar(MSP.now_playing(), room_id)
   end
@@ -442,7 +501,7 @@ function MSP.switch_command(command, params)
   params = params or {}
   if command == "SET_INPUT" then
     send_to_player_proxy_binding(MSP.switch, "INPUT_OUTPUT_CHANGED", { INPUT = params.INPUT, OUTPUT = params.OUTPUT })
-    if tonumber(params.INPUT) == MSP.switch_input then
+    if tonumber(params.INPUT) == MSP.switch_input or tonumber(params.INPUT) == MSP.direct_input then
       MSP.room_selected()
       MSP.publish(true)
       return nil

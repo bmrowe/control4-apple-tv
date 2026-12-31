@@ -6494,7 +6494,8 @@ local function with_msp_c4(body)
     GetDriverFileName = function() return "appleTV.c4z" end,
     GetBoundConsumerDevices = function(_, id, binding)
       if id ~= 1150 then return {} end
-      return binding == 5001 and { [201] = "Apple TV" } or binding == 5002 and { [202] = "Switcher" } or {}
+      return binding == 5001 and { [201] = "Apple TV" } or binding == 5002 and { [202] = "Switcher" }
+        or binding == 5003 and { [203] = "Apple TV" } or {}
     end,
     GetDeviceVariable = function(_, room, var) return var == 1000 and env.variables[room] or nil end,
     Base64Encode = function(_, s) return "b64:" .. s end,
@@ -6551,6 +6552,135 @@ local function with_msp_c4(body)
   if not ok then error(err, 0) end
 end
 
+function tests.direct_watch_returns_control_without_launching_an_app()
+  with_msp_c4(function(env)
+    local driver, saved_timer = Driver.C4Driver, SetTimer
+    function env.select(room, source)
+      env.variables[room], Driver.C4MiniApps.room_sources[room] = source, source
+      driver.MSP.room_source_changed(room, source)
+    end
+    local send, launch = driver.send_remote_button, driver.launch_app
+    local wake, launches = 0, 0
+    driver.send_remote_button = function(key) assert_eq(key, "WAKE") wake = wake + 1 end
+    driver.launch_app = function() launches = launches + 1 end
+    local ok, err = pcall(function()
+      local timers = {}
+      SetTimer = function(name, _, fn) timers[name] = fn end
+      env.select(11, 203)
+      assert_eq(timers.AppleTV_direct_11, nil)
+      Properties["Watch Menu Options"] = "Both"
+      env.select(11, 202)
+      assert_eq(timers.AppleTV_direct_11, nil, "switcher never triggers a handoff")
+      env.select(11, 203)
+      env.variables[11] = 999
+      timers.AppleTV_direct_11()
+      assert_eq(#env.device, 0, "live source changed before feedback")
+      assert_eq(wake, 0)
+      env.select(11, 203)
+      timers.AppleTV_direct_11()
+      assert_eq(#env.device, 1)
+      assert_eq(env.device[1][1], 11)
+      assert_eq(env.device[1][2], "SELECT_VIDEO_DEVICE")
+      assert_eq(env.device[1][3].deviceid, 201)
+      assert_eq(wake, 1)
+      assert_eq(launches, 0)
+      env.select(11, 201)
+      timers.AppleTV_verify_handoff_11()
+      assert_eq(#env.device, 1)
+    end)
+    SetTimer = saved_timer
+    driver.send_remote_button, driver.launch_app = send, launch
+    if not ok then error(err, 0) end
+  end)
+end
+
+function tests.direct_watch_visibility_only_changes_the_driver_room()
+  with_msp_c4(function(env)
+    C4.RoomGetId = function() return 11 end
+    for _, mode in ipairs({"Both", "Direct Selection Only", "Apps Only"}) do
+      Driver.C4Driver.MSP.configure_watch(mode)
+      local player, direct = env.device[#env.device-1], env.device[#env.device]
+      assert_eq(player[1], 11)
+      assert_eq(direct[1], 11)
+      assert_eq(player[3].DEVICE_ID, 201)
+      assert_eq(direct[3].DEVICE_ID, 203)
+      assert_eq(player[3].PROXY_GROUP, "OrderedWatchList")
+      assert_eq(direct[3].PROXY_GROUP, "OrderedWatchList")
+      assert_eq(player[3].IS_HIDDEN, mode == "Direct Selection Only")
+      assert_eq(direct[3].IS_HIDDEN, mode == "Apps Only")
+    end
+  end)
+end
+
+function tests.direct_watch_reapplies_apps_only_after_proxy_creation()
+  with_msp_c4(function(env)
+    C4.RoomGetId = function() return 11 end
+    Properties["Watch Menu Options"] = "Apps Only"
+    Driver.C4Driver.refresh_project()
+    assert_eq(#env.device, 1, "leave original picker visibility alone")
+    local hide = env.device[1]
+    assert_eq(hide[1], 11)
+    assert_eq(hide[3].DEVICE_ID, 203)
+    assert_eq(hide[3].PROXY_GROUP, "OrderedWatchList")
+    assert_eq(hide[3].IS_HIDDEN, true)
+  end)
+end
+
+function tests.direct_watch_routes_transport_without_a_mini_app()
+  with_msp_c4(function(env, sent)
+    local calls = {}
+    Driver.C4MiniApps.handle_proxy_command = function(binding, command)
+      calls[#calls + 1] = {binding, command}
+    end
+    ReceivedFromProxy(5002, "SET_INPUT", { INPUT = "1003", OUTPUT = "2000" })
+    assert_eq(#sent("INPUT_OUTPUT_CHANGED", 5002), 1)
+    assert_eq(#calls, 0, "direct input bypasses the mini app launch path")
+    ReceivedFromProxy(5003, "PLAY", {})
+    assert_eq(calls[1][1], 5003)
+    assert_eq(calls[1][2], "PLAY")
+    ReceivedFromProxy(5002, "SET_INPUT", { INPUT = "3101", OUTPUT = "2000" })
+    assert_eq(calls[2][1], 5002)
+    assert_eq(calls[2][2], "SET_INPUT", "existing mini app path")
+  end)
+end
+
+function tests.direct_watch_missing_proxy_keeps_the_picker_available()
+  with_msp_c4(function(env)
+    local msp = Driver.C4Driver.MSP
+    C4.RoomGetId = function() return 11 end
+    local consumers = C4.GetBoundConsumerDevices
+    C4.GetBoundConsumerDevices = function(self, id, binding)
+      if binding == 5003 then return {} end
+      return consumers(self, id, binding)
+    end
+    msp.configure_watch("Direct Selection Only")
+    assert_eq(#env.device, 1)
+    assert_eq(env.device[1][3].DEVICE_ID, 201)
+    assert_eq(env.device[1][3].IS_HIDDEN, false)
+  end)
+end
+
+function tests.direct_watch_keeps_the_switcher_out_of_the_watch_menu()
+  with_msp_c4(function(env)
+    C4.RoomGetId = function() return 11 end
+    C4.GetDevicesByC4iName = function() return { [11] = "TV Room", [12] = "Bedroom" } end
+    Properties["Watch Menu Options"] = "Both"
+    Driver.C4MiniApps.hide_proxy_in_all_rooms(5002)
+    Driver.C4MiniApps.hide_proxy_in_all_rooms(5003)
+    Driver.C4Driver.MSP.configure_watch("Both")
+    local shown = {}
+    for _, action in ipairs(env.device) do
+      local params = action[3]
+      shown[action[1] .. "/" .. params.DEVICE_ID] = not params.IS_HIDDEN
+    end
+    assert_eq(shown["11/201"], true)
+    assert_eq(shown["11/202"], false)
+    assert_eq(shown["11/203"], true)
+    assert_eq(shown["12/203"], false)
+    assert_eq(Driver.C4Driver.MSP.is_own_device(203), true)
+  end)
+end
+
 function tests.msp_now_playing_sends_queue_room_bars_and_dashboard()
   with_msp_c4(function(env, sent, events)
     Driver.C4Driver.handle_airplay_mrp_update({ title = "Pilot", series = "A Show", item_id = "item-7",
@@ -6597,6 +6727,61 @@ function tests.msp_now_playing_sends_queue_room_bars_and_dashboard()
     Driver.C4Driver.set_attention_state(1)
     bars = sent("UPDATE_MEDIA_INFO", 5001)
     assert_eq(bars[#bars].params.LINE1, "Apple TV is asleep", "asleep")
+  end)
+end
+
+function tests.msp_reload_resumes_monitoring_only_for_selected_rooms()
+  with_msp_c4(function()
+    local driver = Driver.C4Driver
+    local original, timer = driver.MSP.room_selected, SetTimer
+    local starts = 0
+    driver.MSP.room_selected = function() starts = starts + 1 end
+    SetTimer = nil
+    local ok, err = pcall(function()
+      driver.late_init()
+      assert_eq(starts, 1, "resume once when already selected")
+      Driver.C4MiniApps.room_sources = { [11] = 0, [12] = 999 }
+      driver.late_init()
+      assert_eq(starts, 1, "leave idle rooms alone")
+    end)
+    driver.MSP.room_selected, SetTimer = original, timer
+    if not ok then error(err, 0) end
+  end)
+end
+
+function tests.airplay_batched_snapshot_reaches_now_playing()
+  with_msp_c4(function(_, sent)
+    local PB, plist = Driver.PB, Driver.BPlist
+    local function frame(kind, field, body)
+      local msg = PB.field_varint(1, kind) .. (field and PB.field_message(field, body) or "")
+      return PB.varint(#msg) .. msg
+    end
+    local app = PB.field_string(2, "com.example.tv") .. PB.field_string(7, "Example")
+    local path = PB.field_message(2, app) .. PB.field_message(3, PB.field_string(1, "main"))
+    local function state(title)
+      local info = PB.field_string(9, title)
+      return frame(4, 9, PB.field_message(1, info) .. PB.field_varint(6, 1) .. PB.field_message(9, path))
+    end
+    local replies = 0
+    local channel = setmetatable({ send_reply = function(_, seq)
+      assert_eq(seq, 42)
+      replies = replies + 1
+    end }, { __index = Driver.AirPlayDataChannelClient })
+    local function receive(bytes)
+      channel:handle_payload("sync", 42, plist.encode({params = {data = plist.bytes(bytes)}}))
+    end
+    receive(frame(65) .. frame(17) .. frame(46, 50, PB.field_message(1, app)) ..
+      frame(47, 51, PB.field_message(1, path)) .. state("Pilot") .. frame(104) ..
+      state(string.rep("Episode ", 20)))
+    assert_eq(replies, 1, "one reply per frame")
+    local bars = sent("UPDATE_MEDIA_INFO", 5001)
+    assert_eq(bars[#bars].params.LINE1, string.rep("Episode ", 20), "last state, multibyte length")
+    assert_eq(Driver.C4Driver.variables.PLAY_STATE, "Playing")
+    assert_eq(Driver.C4Driver.variables.CURRENT_APP, "Example")
+    receive(state("Finale") .. PB.varint(20) .. "short")
+    receive(string.char(128))
+    assert_eq(Driver.C4Driver.variables.TITLE, "Finale", "keep complete updates before a truncated tail")
+    assert_eq(replies, 3)
   end)
 end
 
@@ -6738,14 +6923,14 @@ function tests.msp_links_the_apple_tv_to_its_switch_once()
       bound[consumer .. ":" .. input] = provider
     end
     Driver.C4Driver.MSP.link_switch()
-    assert_eq(table.concat(binds, ", "), "201 2002 202 1002 HDMI, 201 4002 202 3002 HDMI", "both links are made")
+    assert_eq(table.concat(binds, ", "), "201 2002 202 1002 HDMI, 201 4002 202 3002 HDMI, 203 2003 202 1003 HDMI, 203 4003 202 3003 HDMI", "both sources linked")
     Driver.C4Driver.MSP.link_switch()
-    assert_eq(#binds, 2, "links that exist are left alone")
+    assert_eq(#binds, 4, "links that exist are left alone")
     bound = {}
     C4.GetCapability = function() return nil end
     Driver.C4Driver.MSP.forget_lookups()
     Driver.C4Driver.MSP.link_switch()
-    assert_eq(#binds, 2, "the media_player build never binds")
+    assert_eq(#binds, 4, "the media_player build never binds")
   end)
 end
 
