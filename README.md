@@ -80,12 +80,18 @@ and right). Hold rewind or fast forward to keep going; a quick press skips.
 
 Set `Auto Room Off` to `Screensaver`, `Asleep`, or `Screensaver or Asleep` in Composer.
 It defaults to `Disabled`. The screensaver delay is 1–180 minutes (default 15).
-The sleep delay is 0–60 minutes (default 0 for immediate Room Off). In combined
+The sleep delay is 0–60 minutes (default 1). Set it to 0 for immediate Room Off. In combined
 mode, sleep replaces the screensaver countdown with the sleep delay.
 
-Each room has its own countdown. Changing sources, leaving the selected state or
-losing the connection cancels it. The driver checks the selected source again
-at expiry, including Mini Apps and the configured native handoff target.
+Each room has its own countdown. Playback prevents a screensaver countdown
+and cancels one already in progress. Pausing or stopping playback starts
+the full delay if the screensaver is still active.
+
+Changing sources or leaving the selected display state cancels the countdown.
+A disconnect pauses it until the Apple TV confirms the same state on reconnect.
+The driver checks the room source again at expiry. Only this driver's own
+proxies and the configured native Apple TV handoff target qualify. A shared
+Mini App alone cannot identify which device is playing.
 Selecting an already sleeping Apple TV does not trigger immediate Room Off.
 Immediate shutdown requires a transition into sleep. An initial asleep report
 after startup or reconnect can start a timed delay, but never an immediate shutdown.
@@ -98,6 +104,8 @@ For display-only control, choose `Event Only`
 under `Auto Room Off Action`. In Composer, program `Auto Room Off Triggered` to
 turn off the appropriate display. Check `AUTO_ROOM_OFF_ROOM_ID` for the room
 associated with the most recent countdown event in a shared installation.
+When two rooms expire together, the driver spaces their triggers at least
+half a second apart. Check the room ID at the start of your programming.
 
 `AUTO_ROOM_OFF_PENDING` is true while any countdown is active. `Cancel Auto Room Off`
 cancels all current countdowns until the source or state changes. Changing the

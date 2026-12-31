@@ -204,10 +204,10 @@ Play and pause are separate: play never pauses. Stop pauses, as tvOS has no stop
 \f1 ).\
 
 \f0\b Auto Room Off
-\f1\b0  defaults to Disabled. Choose Screensaver (1 to 180 minutes, default 15), Asleep (0 to 60 minutes, default 0 for immediate), or Screensaver or Asleep. Sleep replaces the screensaver delay in combined mode. Each room has a separate countdown. Changing sources, leaving the selected state or disconnecting cancels the countdown. Selecting a sleeping Apple TV does not immediately turn the room off.\
+\f1\b0  defaults to Disabled. Choose Screensaver (1 to 180 minutes, default 15), Asleep (0 to 60 minutes, default 1, set 0 for immediate), or Screensaver or Asleep. Sleep replaces the screensaver delay in combined mode. Each room has a separate countdown. Playback cancels the screensaver countdown. Pausing or stopping starts the full delay. Changing sources or leaving the selected state cancels the countdown. Reconnecting resumes the remaining delay after the same state is confirmed. Only this driver and the configured native handoff target qualify. Selecting a sleeping Apple TV does not immediately turn the room off.\
 
 \f0\b Auto Room Off Action
-\f1\b0  defaults to Room Off. To turn off just the display, choose Event Only and program Auto Room Off Triggered in Composer. Neither action sends Sleep to the Apple TV. The Apple TV may still go to sleep when the room turns off. AUTO_ROOM_OFF_ROOM_ID identifies the room for the latest event. AUTO_ROOM_OFF_PENDING indicates whether any countdown is running. Cancel Auto Room Off stops all pending countdowns.\
+\f1\b0  defaults to Room Off. To turn off just the display, choose Event Only and program Auto Room Off Triggered in Composer. Neither action sends Sleep to the Apple TV. The Apple TV may still go to sleep when the room turns off. AUTO_ROOM_OFF_ROOM_ID identifies the room for the latest event. Check it when programming starts. Simultaneous Event Only triggers are spaced half a second apart. AUTO_ROOM_OFF_PENDING indicates whether any countdown is running. Cancel Auto Room Off stops all pending countdowns.\
 
 \f0\b After Mini App Launch / Native Apple TV Driver
 \f1\b0  

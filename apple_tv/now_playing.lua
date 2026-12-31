@@ -71,7 +71,7 @@ function C4Driver.note_companion_session(state)
   Companion.session_connected = connected
   C4Driver.set_variable("CONNECTED", connected)
   if not connected then
-    C4Driver.auto_room_off.reset()
+    C4Driver.auto_room_off.suspend()
     Companion.held_button = nil
     C4Driver.cancel_timer(Companion.hold_release_timer)
   end
@@ -498,6 +498,7 @@ function C4Driver.set_playback_state(state)
   local proxy_state = PROXY_PLAY_STATES[state] or "STOP"
   if proxy_state ~= Companion.proxy_play_state then
     Companion.proxy_play_state = proxy_state
+    C4Driver.auto_room_off.playback_changed()
     if C4Driver.media_service() then MSP.publish() else send_to_player_proxy(proxy_state) end
     fire_event(PROXY_PLAY_EVENTS[proxy_state])
   end

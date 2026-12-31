@@ -663,25 +663,10 @@ function C4MiniApps.get_relevant_universal_app_id(device_id, source)
   return nil
 end
 
--- Gather the selectable sources once per room scan. Expiry always checks
--- current bindings again, even when the project has not been refreshed.
-function C4MiniApps.handoff_sources()
-  local sources = {}
-  if Properties[C4MiniApps.after_launch_property] == C4MiniApps.after_launch_native then
-    local native = C4MiniApps.parse_native_driver_selection(Properties[C4MiniApps.native_driver_property])
-    if native then
-      sources[native] = true
-      sources[C4MiniApps.resolve_selectable_device_id(native)] = true
-    end
-  end
-  local switch = C4Driver.MSP.proxy_id(C4MiniApps.SWITCHER_PROXY)
-  if switch and C4.GetBoundProviderDevice then
-    for input = C4MiniApps.MINIAPP_BINDING_START, C4MiniApps.MINIAPP_BINDING_END do
-      local ok, app = pcall(C4.GetBoundProviderDevice, C4, switch, input)
-      if ok and tonumber(app) then sources[tonumber(app)] = true end
-    end
-  end
-  return sources
+function C4MiniApps.is_native_handoff_source(source)
+  if Properties[C4MiniApps.after_launch_property] ~= C4MiniApps.after_launch_native then return false end
+  local native = C4MiniApps.parse_native_driver_selection(Properties[C4MiniApps.native_driver_property])
+  return native and (source == native or source == C4MiniApps.resolve_selectable_device_id(native))
 end
 
 function C4MiniApps.resolve_bound_minidriver(input)

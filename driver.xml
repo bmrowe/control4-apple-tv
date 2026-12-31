@@ -751,14 +751,14 @@
                 <maximum>180</maximum>
                 <default>15</default>
                 <readonly>false</readonly>
-                <tooltip>Minutes the screensaver must remain active before Room Off.</tooltip>
+                <tooltip>Minutes the screensaver must remain active without playback before Room Off.</tooltip>
             </property>
             <property>
                 <name>Asleep Room Off Delay</name>
                 <type>RANGED_INTEGER</type>
                 <minimum>0</minimum>
                 <maximum>60</maximum>
-                <default>0</default>
+                <default>1</default>
                 <readonly>false</readonly>
                 <tooltip>Minutes the Apple TV must remain asleep before Room Off. Set to 0 for immediate Room Off on sleep.</tooltip>
             </property>
