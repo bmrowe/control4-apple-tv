@@ -296,7 +296,7 @@ function AirPlayDataChannelClient:receive(data)
   end
 end
 
-local function dispatch_mrp(self, raw_message)
+local function dispatch_mrp_message(self, raw_message)
   local message = PB.message(raw_message)
   local ok_update, update = pcall(PB.extract_protocol_update, message)
   if ok_update and update and C4Driver and C4Driver.handle_airplay_mrp_update then
@@ -319,8 +319,6 @@ function AirPlayDataChannelClient:handle_payload(message_type, seqno, payload)
     local ok, decoded = pcall(BPlist.decode, payload)
     local data = ok and type(decoded) == "table" and decoded.params and decoded.params.data
     if type(data) == "table" and data.__bplist_type == "bytes" then
-      -- A single sync frame can contain the entire initial player snapshot.
-      -- Each protobuf has its own varint length. Acknowledge the frame once.
       local bytes, pos = data.data, 1
       while pos <= #bytes do
         local valid, size, first = pcall(PB.read_varint, bytes, pos)
@@ -329,7 +327,7 @@ function AirPlayDataChannelClient:handle_payload(message_type, seqno, payload)
           break
         end
         pos = first + size
-        if size > 0 then dispatch_mrp(self, bytes:sub(first, pos - 1)) end
+        if size > 0 then dispatch_mrp_message(self, bytes:sub(first, pos - 1)) end
       end
     end
   end

@@ -316,17 +316,15 @@ function MSP.configure_watch(mode, initializing)
       PROXY_GROUP = "OrderedWatchList", DEVICE_ID = id, IS_HIDDEN = not visible,
     })
   end
-  -- An Apps Only install may have intentionally hidden its picker.
-  if not initializing or mode ~= "Apps Only" then
+  local preserve_picker_visibility = initializing and mode == "Apps Only"
+  if not preserve_picker_visibility then
     show(player, not direct or mode ~= "Direct Selection Only")
   end
   if direct then show(direct, mode ~= "Apps Only") end
   Log.output("Watch Menu Options: " .. mode .. " in room " .. room)
 end
 
--- Let Director finish routing the direct source before returning remote control to
--- the media service. A subsequent selection supersedes this one.
-local function direct_selected(room, source)
+local function schedule_direct_watch_handoff(room, source)
   if not MSP.direct_enabled() then return end
   local direct = MSP.proxy_id(MSP.direct)
   if not direct or tonumber(source) ~= direct then return end
@@ -346,7 +344,7 @@ local function direct_selected(room, source)
 end
 
 function MSP.room_source_changed(room_id, device_id)
-  direct_selected(room_id, device_id)
+  schedule_direct_watch_handoff(room_id, device_id)
   if C4Driver.media_service() and MSP.is_own_device(device_id) then
     MSP.room_bar(MSP.now_playing(), room_id)
   end
