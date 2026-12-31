@@ -440,6 +440,7 @@ function C4Driver.cancel_timer(name)
 end
 
 function C4Driver.cancel_driver_timers()
+  C4Driver.auto_room_off.reset()
   for timer_name in pairs(C4MiniApps.active_handoff_timers or {}) do
     C4Driver.cancel_timer(timer_name)
   end

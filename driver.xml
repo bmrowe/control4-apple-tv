@@ -5,8 +5,8 @@
     <name>Apple TV</name>
     <model>Apple TV</model>
     <created>05/02/2026 12:00 AM</created>
-    <modified>08/04/2026 12:00 AM</modified>
-    <version>122</version>
+    <modified>12/31/2026 12:00 AM</modified>
+    <version>124</version>
     <small image_source="c4z">icons/device_sm.png</small>
     <large image_source="c4z">icons/device_lg.png</large>
     <control>lua_gen</control>
@@ -76,6 +76,21 @@
             <id>12</id>
             <name>Hold Timed Out</name>
             <description>A held button was released after Max Hold Time because no release arrived</description>
+        </event>
+        <event>
+            <id>13</id>
+            <name>Auto Room Off Countdown Started</name>
+            <description>A room started its Auto Room Off countdown</description>
+        </event>
+        <event>
+            <id>14</id>
+            <name>Auto Room Off Countdown Cancelled</name>
+            <description>A room cancelled its Auto Room Off countdown</description>
+        </event>
+        <event>
+            <id>15</id>
+            <name>Auto Room Off Triggered</name>
+            <description>The selected delay elapsed for a room still watching this Apple TV</description>
         </event>
     </events>
     <conditionals>
@@ -705,6 +720,49 @@
                 <tooltip>Button to send when the room deselects this device, to leave the Apple TV on a known screen.</tooltip>
             </property>
 
+            <property>
+                <name>Auto Room Off</name>
+                <type>LIST</type>
+                <items>
+                    <item>Disabled</item>
+                    <item>Screensaver</item>
+                    <item>Asleep</item>
+                    <item>Screensaver or Asleep</item>
+                </items>
+                <default>Disabled</default>
+                <readonly>false</readonly>
+                <tooltip>Turn off rooms watching this Apple TV after the selected display state lasts for its configured delay. Changing states starts a new delay.</tooltip>
+            </property>
+            <property>
+                <name>Auto Room Off Action</name>
+                <type>LIST</type>
+                <items>
+                    <item>Room Off</item>
+                    <item>Event Only</item>
+                </items>
+                <default>Room Off</default>
+                <readonly>false</readonly>
+                <tooltip>Room Off sends the Control4 room command. Event Only leaves the room on for custom programming such as turning off just the display. Neither sends Sleep to the Apple TV.</tooltip>
+            </property>
+            <property>
+                <name>Screensaver Room Off Delay</name>
+                <type>RANGED_INTEGER</type>
+                <minimum>1</minimum>
+                <maximum>180</maximum>
+                <default>15</default>
+                <readonly>false</readonly>
+                <tooltip>Minutes the screensaver must remain active before Room Off.</tooltip>
+            </property>
+            <property>
+                <name>Asleep Room Off Delay</name>
+                <type>RANGED_INTEGER</type>
+                <minimum>0</minimum>
+                <maximum>60</maximum>
+                <default>0</default>
+                <readonly>false</readonly>
+                <tooltip>Minutes the Apple TV must remain asleep before Room Off. Set to 0 for immediate Room Off on sleep.</tooltip>
+            </property>
+
             <!-- Mini App handoff -->
             <property>
                 <name>After Mini App Launch</name>
@@ -1033,6 +1091,10 @@
             </action>
         </actions>
         <commands>
+            <command>
+                <name>Cancel Auto Room Off</name>
+                <description>Cancel pending Auto Room Off countdowns in all rooms</description>
+            </command>
             <command>
                 <name>Launch App</name>
                 <description>Launch App PARAM1</description>

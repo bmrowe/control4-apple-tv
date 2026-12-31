@@ -16,6 +16,7 @@
 	<Item type="file" name="apple_tv/companion.lua" c4zDir = "apple_tv"/>
 	<Item type="file" name="apple_tv/companion_client.lua" c4zDir = "apple_tv"/>
 	<Item type="file" name="apple_tv/mini_apps.lua" c4zDir = "apple_tv"/>
+	<Item type="file" name="apple_tv/auto_room_off.lua" c4zDir = "apple_tv"/>
 	<Item type="file" name="apple_tv/now_playing.lua" c4zDir = "apple_tv"/>
 	<Item type="file" name="apple_tv/voice.lua" c4zDir = "apple_tv"/>
 	<Item type="file" name="apple_tv/launch.lua" c4zDir = "apple_tv"/>
