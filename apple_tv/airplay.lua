@@ -296,31 +296,38 @@ function AirPlayDataChannelClient:receive(data)
   end
 end
 
+local function dispatch_mrp_message(self, raw_message)
+  local message = PB.message(raw_message)
+  local ok_update, update = pcall(PB.extract_protocol_update, message)
+  if ok_update and update and C4Driver and C4Driver.handle_airplay_mrp_update then
+    C4Driver.handle_airplay_mrp_update(update)
+  end
+  if PB.varint_field(message, 1) == 15 then
+    self:send_post_device_info_bootstrap()
+  end
+  if Log.is_debug() then
+    local ok_protocol, protocol_description = pcall(PB.describe_protocol_message, raw_message)
+    local description = ok_protocol and protocol_description or PB.describe(raw_message)
+    if description ~= "" and not description:match("^UPDATE_OUTPUT_DEVICE_MESSAGE") then
+      Log.debug("AirPlay MRP: " .. description)
+    end
+  end
+end
+
 function AirPlayDataChannelClient:handle_payload(message_type, seqno, payload)
   if payload ~= "" then
     local ok, decoded = pcall(BPlist.decode, payload)
-    if ok and type(decoded) == "table" then
-      local data = decoded.params and decoded.params.data
-      if type(data) == "table" and data.__bplist_type == "bytes" then
-        local ok_desc, value_or_err, next_index = pcall(PB.read_varint, data.data, 1)
-        if ok_desc and value_or_err and next_index then
-          local raw_message = data.data:sub(next_index, next_index + value_or_err - 1)
-          local message = PB.message(raw_message)
-          local ok_update, update = pcall(PB.extract_protocol_update, message)
-          if ok_update and update and C4Driver and C4Driver.handle_airplay_mrp_update then
-            C4Driver.handle_airplay_mrp_update(update)
-          end
-          if PB.varint_field(message, 1) == 15 then
-            self:send_post_device_info_bootstrap()
-          end
-          if Log.is_debug() then
-            local ok_protocol, protocol_description = pcall(PB.describe_protocol_message, raw_message)
-            local description = ok_protocol and protocol_description or PB.describe(raw_message)
-            if description ~= "" and not description:match("^UPDATE_OUTPUT_DEVICE_MESSAGE") then
-              Log.debug("AirPlay MRP: " .. description)
-            end
-          end
+    local data = ok and type(decoded) == "table" and decoded.params and decoded.params.data
+    if type(data) == "table" and data.__bplist_type == "bytes" then
+      local bytes, pos = data.data, 1
+      while pos <= #bytes do
+        local valid, size, first = pcall(PB.read_varint, bytes, pos)
+        if not valid or size > #bytes - first + 1 then
+          Log.debug("Ignoring truncated AirPlay MRP batch at byte " .. pos)
+          break
         end
+        pos = first + size
+        if size > 0 then dispatch_mrp_message(self, bytes:sub(first, pos - 1)) end
       end
     end
   end
