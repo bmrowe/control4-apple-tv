@@ -237,6 +237,9 @@ function MSP.now_playing()
     return { title = now_playing.title, subtitle = now_playing.artist or now_playing.series or app_name,
       album = now_playing.album or "", app = app_name, image = now_playing.artwork_url or app_art }
   end
+  if not C4Driver.players.has_app() then
+    return { title = "Apple TV", subtitle = "", album = "", app = "", image = MSP.fallback_art() }
+  end
   return { title = app_name ~= "" and app_name or "Apple TV", subtitle = app_name ~= "" and "Apple TV" or "",
     album = "", app = app_name, image = app_art }
 end
@@ -609,6 +612,7 @@ function C4Driver.handle_companion_message(message)
   end
 
   Driver.state = Driver.state or {}
+  if changed.media_controls then C4Driver.players.controls_changed() end
   if changed.app_list then
     Driver.state.app_list = Companion.app_list
     Storage.save(Driver.state)
