@@ -102,6 +102,7 @@ function C4Driver.remote_button_action(hid, action, options)
   if DOWN_ACTIONS[verb] then
     if Companion.held_button == hid then return nil end
     C4Driver.release_held_button("another button pressed")
+    if hid == "MENU" then C4Driver.players.back_pressed() end
     Companion.held_button = hid
     Companion.held_at_ms = C4Driver.now_ms()
     if has_c4() and type(SetTimer) == "function" then
@@ -127,6 +128,7 @@ function C4Driver.remote_button_action(hid, action, options)
   if verb == "hold" or verb == "longpress" or verb == "long_press" then
     return C4Driver.button_hold(hid)
   end
+  if hid == "MENU" and TAP_ACTIONS[verb] then C4Driver.players.back_pressed() end
   local sent = Companion.button_action(hid, action, options)
   if hid == "HOME" and TAP_ACTIONS[verb] then C4Driver.players.home_pressed() end
   return sent

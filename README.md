@@ -176,6 +176,20 @@ Now playing needs the AirPlay pairing. With the voice build, Navigators show the
 artwork, and the app picker lists installed apps. Navigators don't draw media info
 for the standard build's kind of device, so use the variables and events there.
 
+While playing, the remote shows the program title and artwork, or the app
+name and icon when the service omits the title. A confirmed pause keeps the
+program visible. A Control4 app launch can also show the app before playback
+starts. Back or Home clears that launch indication.
+
+When playback ends and the app is uncertain, the remote shows Apple TV.
+A paused media client can belong to an app you used earlier. On connection,
+the driver can show a paused title for the selected player unless Apple TV
+reports volume-only controls. Later client switches alone cannot restore old
+titles. A Companion disconnect leaves AirPlay playback intact. If playback controls disappear
+or the player pauses within 2.5 seconds of a Control4 Back press, the
+driver clears the program. Back presses sent directly to Apple TV bypass
+the driver, so the result depends on the playback updates the app sends.
+
 ## Development
 
 ```sh

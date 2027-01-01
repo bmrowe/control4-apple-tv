@@ -404,6 +404,7 @@ function Companion.update_from_message(message)
 
   if message._i == "_iMC" and tonumber(content._mcF) then
     Companion.media_flags = tonumber(content._mcF)
+    changed.media_controls = true
     Log.debug("Companion media controls: " .. string.format("0x%04X", Companion.media_flags))
   end
 
