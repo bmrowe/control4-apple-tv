@@ -663,6 +663,12 @@ function C4MiniApps.get_relevant_universal_app_id(device_id, source)
   return nil
 end
 
+function C4MiniApps.is_native_handoff_source(source)
+  if Properties[C4MiniApps.after_launch_property] ~= C4MiniApps.after_launch_native then return false end
+  local native = C4MiniApps.parse_native_driver_selection(Properties[C4MiniApps.native_driver_property])
+  return native and (source == native or source == C4MiniApps.resolve_selectable_device_id(native))
+end
+
 function C4MiniApps.resolve_bound_minidriver(input)
   if not (has_c4() and C4.GetDeviceID and C4.GetBoundConsumerDevices and C4.GetBoundProviderDevice) then
     return nil
@@ -793,6 +799,7 @@ function C4MiniApps.register_rooms()
       if C4Driver.MSP then C4Driver.MSP.room_audio_changed(idDevice, strValue) end
     end)
   end
+  C4Driver.auto_room_off.refresh()
 end
 
 function C4MiniApps.reselect_passthrough_if_needed(app_proxy_id)

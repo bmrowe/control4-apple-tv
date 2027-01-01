@@ -6552,6 +6552,447 @@ local function with_msp_c4(body)
   if not ok then error(err, 0) end
 end
 
+local function with_auto_room_off(body)
+  with_msp_c4(function(env)
+    local driver, companion, mini = Driver.C4Driver, Driver.Companion, Driver.C4MiniApps
+    local set, cancel, connected = SetTimer, CancelTimer, companion.session_connected
+    local timers = {}
+    SetTimer = function(name, ms, callback)
+      timers[name] = { ms = ms, fire = callback }
+      return timers[name]
+    end
+    CancelTimer = function(name) timers[name] = nil end
+    driver.auto_room_off.reset()
+    driver.MSP.forget_lookups()
+    companion.session_connected = true
+    env.variables[11], env.variables[13] = 201, 202
+    function env.timer(room) return timers["AppleTV_auto_room_off_" .. room] end
+    function env.next_event() env.timer("events").fire() end
+    function env.select(room, source)
+      env.variables[room], mini.room_sources[room] = source, source
+      driver.MSP.room_source_changed(room, source)
+    end
+    function env.setting(name, value)
+      Properties[name] = value
+      OnPropertyChanged(name)
+    end
+    local ok, err = pcall(body, env, driver, driver.set_attention_state)
+    driver.auto_room_off.reset()
+    companion.session_connected = connected
+    SetTimer, CancelTimer = set, cancel
+    if not ok then error(err, 0) end
+  end)
+end
+
+function tests.auto_room_off_tracks_each_room_and_checks_live_source()
+  with_auto_room_off(function(env, driver, display)
+    display(2)
+    assert_eq(env.timer(11), nil, "disabled by default")
+    env.setting("Auto Room Off", "Screensaver")
+    local first = env.timer(11)
+    assert_eq(first.ms, 900000, "default fifteen minutes")
+    assert_eq(env.timer(12), nil, "unrelated room")
+    assert_eq(driver.variables.AUTO_ROOM_OFF_PENDING, "1")
+    assert_eq(env.events[#env.events], "Auto Room Off Countdown Started")
+    display(2)
+    env.select(11, 201)
+    assert_eq(env.timer(11), first, "duplicate reports preserve deadline")
+    env.select(11, 999)
+    assert_eq(env.timer(11), nil)
+    assert_eq(env.events[#env.events], "Auto Room Off Countdown Cancelled")
+    env.select(11, 201)
+    first.fire()
+    assert_eq(#env.device, 0, "stale callback after reselect")
+    env.variables[11] = 999
+    env.timer(11).fire()
+    assert_eq(#env.device, 0, "source changed before listener ran")
+    assert_eq(driver.variables.AUTO_ROOM_OFF_PENDING, "1", "second room pending")
+    local second = env.timer(13)
+    second.fire()
+    second.fire()
+    assert_eq(#env.device, 1)
+    assert_eq(env.device[1][1], 13)
+    assert_eq(env.device[1][2], "ROOM_OFF")
+    assert_eq(driver.variables.AUTO_ROOM_OFF_PENDING, "0")
+    assert_eq(env.events[#env.events], "Auto Room Off Triggered")
+  end)
+end
+
+function tests.auto_room_off_changes_state_and_requires_fresh_session_feedback()
+  with_auto_room_off(function(env, driver, display)
+    env.setting("Auto Room Off", "Screensaver or Asleep")
+    env.setting("Asleep Room Off Delay", "3")
+    display(2)
+    local old = env.timer(11)
+    display(1)
+    assert_eq(env.timer(11).ms, 180000)
+    old.fire()
+    display(3)
+    assert_eq(env.timer(11), nil, "awake cancels")
+    display(2)
+    driver.note_companion_session("DISCONNECTED")
+    assert_eq(env.timer(11), nil)
+    driver.note_companion_session("SESSION_ACTIVE")
+    env.select(11, 201)
+    assert_eq(env.timer(11), nil, "stale screensaver ignored")
+    display(2)
+    assert(env.timer(11), "same state freshly reported")
+    env.setting("Screensaver Room Off Delay", "5")
+    assert_eq(env.timer(11).ms, 300000)
+    ExecuteCommand("Cancel Auto Room Off", {})
+    driver.auto_room_off.refresh()
+    display(2)
+    assert_eq(env.timer(11), nil, "manual cancellation survives refresh")
+    assert_eq(driver.variables.AUTO_ROOM_OFF_PENDING, "0")
+    display(4)
+    display(2)
+    assert(env.timer(11))
+    env.setting("Auto Room Off", "Disabled")
+    assert_eq(env.timer(11), nil)
+    assert_eq(#env.device, 0)
+  end)
+end
+
+function tests.auto_room_off_event_only_leaves_room_and_apple_tv_on()
+  with_auto_room_off(function(env, driver, display)
+    env.setting("Auto Room Off Action", "Event Only")
+    env.setting("Auto Room Off", "Screensaver")
+    display(2)
+    env.timer(11).fire()
+    assert_eq(env.events[#env.events], "Auto Room Off Triggered")
+    assert_eq(driver.variables.AUTO_ROOM_OFF_ROOM_ID, "11")
+    env.variables[13] = nil
+    env.timer(13).fire()
+    env.next_event()
+    assert_eq(env.events[#env.events], "Auto Room Off Countdown Cancelled")
+    assert_eq(driver.variables.AUTO_ROOM_OFF_PENDING, "0")
+    assert_eq(#env.device, 0, "no room or device command")
+  end)
+end
+
+function tests.auto_room_off_sleep_snapshot_does_not_undo_selection()
+  with_auto_room_off(function(env, driver, display)
+    env.setting("Auto Room Off", "Asleep")
+    env.setting("Asleep Room Off Delay", "0")
+    display(1)
+    assert_eq(#env.device, 0, "startup snapshot")
+    driver.note_companion_session("DISCONNECTED")
+    env.select(13, 0)
+    env.select(11, 0)
+    env.select(11, 201)
+    driver.note_companion_session("SESSION_ACTIVE")
+    driver.handle_companion_message({ _i = "FetchAttentionState", _c = { state = 1 }, _t = 3 })
+    assert_eq(#env.device, 0, "reconnect while waking")
+    display(4)
+    display(1)
+    assert_eq(#env.device, 1, "real sleep transition")
+    env.setting("Asleep Room Off Delay", "60")
+    assert_eq(env.timer(11).ms, 3600000)
+  end)
+end
+
+local function app_playback(driver, app, state)
+  driver.handle_airplay_mrp_update({client = app, app_bundle = app, player = "main", playback_state = state})
+end
+
+function tests.auto_room_off_discards_playback_on_airplay_reconnect()
+  for _, screensaver_first in ipairs({false, true}) do
+    with_auto_room_off(function(env, driver, display)
+      driver.players.forget()
+      env.setting("Auto Room Off", "Screensaver")
+      driver.handle_airplay_mrp_update({event = "active_client", client = "music"})
+      app_playback(driver, "music", 1)
+      driver.players.app_opened("video")
+      if screensaver_first then display(2) end
+      assert_eq(env.timer(11), nil)
+      driver.players.connection_reset()
+      if not screensaver_first then display(2) end
+      local idle = assert(env.timer(11), "an empty AirPlay session must allow countdown")
+      app_playback(driver, "music", 1)
+      assert_eq(env.timer(11), nil, "fresh music cancels the countdown")
+      idle.fire()
+      assert_eq(#env.device, 0)
+      driver.players.connection_reset()
+      assert(env.timer(11)).fire()
+      assert_eq(env.device[1][2], "ROOM_OFF")
+    end)
+  end
+end
+
+function tests.auto_room_off_rechecks_unidentified_playback_after_reconnect()
+  with_auto_room_off(function(env, driver, display)
+    driver.players.forget()
+    env.setting("Auto Room Off", "Screensaver")
+    driver.handle_airplay_mrp_update({playback_state = 1})
+    display(2)
+    assert_eq(env.timer(11), nil)
+    driver.players.connection_reset()
+    assert(env.timer(11), "old unidentified playback must expire")
+    driver.handle_airplay_mrp_update({playback_state = 1})
+    assert_eq(env.timer(11), nil, "fresh play protects even when the proxy stays on PLAY")
+    app_playback(driver, "music", 2)
+    assert(env.timer(11), "identified players take precedence")
+  end)
+end
+
+function tests.auto_room_off_uses_background_pause_after_a_launch()
+  for _, pause_first in ipairs({true, false}) do
+    with_auto_room_off(function(env, driver, display)
+      driver.players.forget()
+      env.setting("Auto Room Off", "Screensaver")
+      driver.handle_airplay_mrp_update({event = "active_client", client = "music"})
+      app_playback(driver, "music", 1)
+      driver.players.app_opened("video")
+      if pause_first then app_playback(driver, "music", 2) end
+      display(2)
+      if not pause_first then
+        assert_eq(env.timer(11), nil, "still playing under the screensaver")
+        app_playback(driver, "music", 2)
+      end
+      assert(env.timer(11), "a stale foreground play state cannot prevent Room Off")
+      env.timer(11).fire()
+      assert_eq(env.device[1][2], "ROOM_OFF")
+    end)
+  end
+end
+
+function tests.auto_room_off_protects_every_playing_app_until_the_last_one_stops()
+  with_auto_room_off(function(env, driver, display)
+    env.setting("Auto Room Off", "Screensaver")
+    driver.handle_airplay_mrp_update({event = "active_client", client = "video"})
+    app_playback(driver, "video", 2)
+    app_playback(driver, "music", 1)
+    display(2)
+    assert_eq(env.timer(11), nil, "paused foreground, playing background")
+    app_playback(driver, "second", 5)
+    app_playback(driver, "music", 2)
+    assert_eq(env.timer(11), nil, "another app is seeking")
+    driver.handle_airplay_mrp_update({event = "remove_client", client = "second"})
+    local paused = assert(env.timer(11), "removing the last playing client starts countdown")
+    app_playback(driver, "music", 1)
+    assert_eq(env.timer(11), nil, "background resume cancels countdown")
+    paused.fire()
+    assert_eq(#env.device, 0)
+    driver.handle_airplay_mrp_update({event = "remove_player", client = "music", player = "main"})
+    assert(env.timer(11), "removing the last playing player starts countdown")
+  end)
+end
+
+function tests.auto_room_off_uses_the_selected_player_when_an_app_names_one()
+  with_auto_room_off(function(env, driver, display)
+    env.setting("Auto Room Off", "Screensaver")
+    app_playback(driver, "music", 1)
+    driver.handle_airplay_mrp_update({client = "music", player = "menu", playback_state = 2})
+    display(2)
+    assert_eq(env.timer(11), nil, "an unselected menu cannot hide playing music")
+    driver.handle_airplay_mrp_update({event = "active_player", client = "music", player = "menu"})
+    assert(env.timer(11), "ignore the old player once the app selects the paused menu")
+    driver.handle_airplay_mrp_update({event = "active_player", client = "music", player = "main"})
+    assert_eq(env.timer(11), nil, "the selected player is playing")
+  end)
+end
+
+function tests.auto_room_off_waits_for_screensaver_playback_to_stop()
+  with_auto_room_off(function(env, driver, display)
+    env.setting("Auto Room Off", "Screensaver")
+    driver.handle_airplay_mrp_update({playback_state = 1})
+    display(2)
+    assert_eq(env.timer(11), nil)
+    driver.handle_airplay_mrp_update({playback_state = 2})
+    local paused = env.timer(11)
+    assert_eq(paused.ms, 900000)
+    driver.handle_airplay_mrp_update({playback_state = 5})
+    assert_eq(env.timer(11), nil, "seeking is active playback")
+    paused.fire()
+    assert_eq(#env.device, 0)
+    driver.handle_airplay_mrp_update({playback_state = 3})
+    assert_eq(env.timer(11).ms, 900000)
+    env.timer(11).fire()
+    assert_eq(env.device[1][2], "ROOM_OFF")
+  end)
+end
+
+function tests.auto_room_off_default_sleep_delay_allows_wake_after_reselection()
+  with_auto_room_off(function(env, driver, display)
+    env.setting("Auto Room Off", "Asleep")
+    display(3)
+    env.select(11, 0)
+    env.select(11, 201)
+    display(1)
+    local late = env.timer(11)
+    assert_eq(late.ms, 60000)
+    display(3)
+    late.fire()
+    assert_eq(#env.device, 0)
+  end)
+end
+
+function tests.auto_room_off_serializes_simultaneous_room_events()
+  with_auto_room_off(function(env, driver, display)
+    env.setting("Auto Room Off Action", "Event Only")
+    env.setting("Auto Room Off", "Screensaver")
+    display(2)
+    local count = #env.events
+    env.timer(11).fire()
+    env.timer(13).fire()
+    assert_eq(#env.events, count + 1)
+    assert_eq(env.events[count + 1], "Auto Room Off Triggered")
+    assert_eq(driver.variables.AUTO_ROOM_OFF_ROOM_ID, "11")
+    env.next_event()
+    assert_eq(env.events[count + 2], "Auto Room Off Triggered")
+    assert_eq(driver.variables.AUTO_ROOM_OFF_ROOM_ID, "13")
+    assert_eq(driver.variables.AUTO_ROOM_OFF_PENDING, "0")
+    assert_eq(#env.device, 0)
+  end)
+end
+
+function tests.auto_room_off_rechecks_queued_event_only_room()
+  with_auto_room_off(function(env, driver, display)
+    env.setting("Auto Room Off Action", "Event Only")
+    env.setting("Auto Room Off", "Screensaver")
+    display(2)
+    env.timer(11).fire()
+    env.timer(13).fire()
+    env.variables[13] = 999
+    env.next_event()
+    assert_eq(env.events[#env.events], "Auto Room Off Countdown Cancelled")
+    assert_eq(driver.variables.AUTO_ROOM_OFF_PENDING, "0")
+  end)
+end
+
+function tests.auto_room_off_cancellation_invalidates_queued_triggers()
+  with_auto_room_off(function(env, driver, display)
+    env.setting("Auto Room Off Action", "Event Only")
+    env.setting("Auto Room Off", "Asleep")
+    env.setting("Asleep Room Off Delay", "0")
+    display(3)
+    display(1)
+    local first = driver.variables.AUTO_ROOM_OFF_ROOM_ID
+    ExecuteCommand("Cancel Auto Room Off", {})
+    assert_eq(driver.variables.AUTO_ROOM_OFF_ROOM_ID, first)
+    env.next_event()
+    assert_eq(env.events[#env.events], "Auto Room Off Countdown Cancelled")
+    assert(driver.variables.AUTO_ROOM_OFF_ROOM_ID ~= first)
+    local triggers = 0
+    for _, event in ipairs(env.events) do
+      if event == "Auto Room Off Triggered" then triggers = triggers + 1 end
+    end
+    assert_eq(triggers, 1)
+    assert_eq(driver.variables.AUTO_ROOM_OFF_PENDING, "0")
+  end)
+end
+
+function tests.auto_room_off_resumes_remaining_time_only_for_same_state_and_source()
+  with_auto_room_off(function(env, driver, display)
+    local now = 1000
+    C4.GetTime = function() return now end
+    env.setting("Auto Room Off", "Screensaver or Asleep")
+    display(2)
+    local stale = env.timer(11)
+    now = now + 600000
+    driver.note_companion_session("DISCONNECTED")
+    now = now + 20000
+    env.select(13, 0)
+    env.select(13, 202)
+    driver.note_companion_session("SESSION_ACTIVE")
+    assert_eq(env.timer(11), nil)
+    display(2)
+    stale.fire()
+    assert_eq(#env.device, 0)
+    assert_eq(env.timer(11).ms, 300000)
+    assert_eq(env.timer(13).ms, 900000)
+    now = now + 90000
+    driver.note_companion_session("DISCONNECTED")
+    driver.note_companion_session("SESSION_ACTIVE")
+    display(2)
+    assert_eq(env.timer(11).ms, 210000)
+    driver.note_companion_session("DISCONNECTED")
+    driver.note_companion_session("SESSION_ACTIVE")
+    display(1)
+    assert_eq(env.timer(11).ms, 60000)
+  end)
+end
+
+function tests.auto_room_off_ignores_shared_mini_app_and_removed_room()
+  with_auto_room_off(function(env, driver, display)
+    env.setting("Auto Room Off", "Screensaver")
+    C4.GetBoundProviderDevice = function(_, id, input)
+      if id == 202 and input == 3101 then return 501 end
+    end
+    env.select(21, 501)
+    display(2)
+    assert_eq(env.timer(21), nil, "shared Mini App could be running on another device")
+    local stale = env.timer(11)
+    Driver.C4MiniApps.room_sources[11] = nil
+    driver.auto_room_off.refresh()
+    stale.fire()
+    assert_eq(#env.device, 0, "removed room")
+  end)
+end
+
+function tests.auto_room_off_reports_timer_and_event_errors()
+  with_auto_room_off(function(env, driver, display)
+    env.setting("Auto Room Off", "Screensaver")
+    env.setting("Auto Room Off Action", "Event Only")
+    env.select(13, 0)
+    local saved, errors = Driver.Log.error, {}
+    Driver.Log.error = function(msg) errors[#errors + 1] = msg end
+    local ok, err = pcall(function()
+      local set = SetTimer
+      SetTimer = function() return nil end
+      display(2)
+      SetTimer = set
+      assert(errors[1]:find("Could not start Auto Room Off timer"))
+      env.setting("Screensaver Room Off Delay", "180")
+      assert_eq(env.timer(11).ms, 10800000)
+      env.setting("Screensaver Room Off Delay", "1")
+      assert_eq(env.timer(11).ms, 60000)
+      C4.FireEvent = function() error("event delivery failed") end
+      env.timer(11).fire()
+      assert(errors[2]:find("Auto Room Off Triggered"))
+      assert_eq(driver.variables.AUTO_ROOM_OFF_PENDING, "0")
+    end)
+    Driver.Log.error = saved
+    if not ok then error(err, 0) end
+  end)
+end
+
+function tests.auto_room_off_immediate_sleep_and_handoffs()
+  with_auto_room_off(function(env, driver, display)
+    env.setting("Auto Room Off", "Asleep")
+    env.setting("Asleep Room Off Delay", "0")
+    env.select(13, 0)
+    display(2)
+    assert_eq(env.timer(11), nil)
+    display(1)
+    display(1)
+    assert_eq(#env.device, 1, "once on sleep")
+    assert_eq(env.device[1][1], 11)
+    env.select(13, 201)
+    assert_eq(#env.device, 1, "allow wake on selection")
+    display(3)
+    env.setting("Auto Room Off", "Screensaver")
+    env.setting("After Mini App Launch", "Select Native Apple TV Driver")
+    env.setting("Native Apple TV Driver", "Theater [456]")
+    C4.GetBoundProviderDevice = function(_, id, input)
+      if id == 202 and input == 3101 then return 345 end
+    end
+    local consumers = C4.GetBoundConsumerDevices
+    C4.GetBoundConsumerDevices = function(self, id, binding)
+      if id == 456 then return { [457] = "Native" } end
+      return consumers(self, id, binding)
+    end
+    env.select(11, 345)
+    display(2)
+    assert_eq(env.timer(11), nil)
+    env.select(11, 457)
+    env.timer(11).fire()
+    assert_eq(#env.device, 2, "selected native proxy")
+    driver.cancel_driver_timers()
+    assert_eq(env.timer(13), nil, "cleanup on destroy")
+  end)
+end
+
 function tests.direct_watch_returns_control_without_launching_an_app()
   with_msp_c4(function(env)
     local driver, saved_timer = Driver.C4Driver, SetTimer

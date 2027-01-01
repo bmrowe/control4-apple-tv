@@ -30,6 +30,7 @@ local CompanionClient = require("apple_tv.companion_client").CompanionClient
 local C4MiniApps = require("apple_tv.mini_apps").C4MiniApps
 local MSP = require("apple_tv.now_playing").MSP
 local Voice = require("apple_tv.voice").Voice
+require("apple_tv.auto_room_off")
 require("apple_tv.players")
 require("apple_tv.launch")
 require("apple_tv.airplay_monitor")

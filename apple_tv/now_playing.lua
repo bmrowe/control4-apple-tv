@@ -8,6 +8,7 @@ local DRIVER_VARIABLES = {
   { "POWERED_ON", "BOOL" }, { "DISPLAY_STATE", "STRING" }, { "PLAY_STATE", "STRING" },
   { "CURRENT_APP", "STRING" }, { "CURRENT_APP_ID", "STRING" }, { "TITLE", "STRING" },
   { "ARTIST", "STRING" }, { "ALBUM", "STRING" }, { "SERIES", "STRING" }, { "CONNECTED", "BOOL" },
+  { "AUTO_ROOM_OFF_PENDING", "BOOL" }, { "AUTO_ROOM_OFF_ROOM_ID", "NUMBER" },
 }
 C4Driver.variables = {}
 
@@ -26,7 +27,7 @@ function C4Driver.add_variables()
   if not (has_c4() and C4.AddVariable) then return end
   for _, entry in ipairs(DRIVER_VARIABLES) do
     local name, var_type = entry[1], entry[2]
-    local value = C4Driver.variables[name] or (var_type == "BOOL" and "0" or "")
+    local value = C4Driver.variables[name] or (var_type == "STRING" and "" or "0")
     pcall(C4.AddVariable, C4, name, value, var_type, true, false)
     if C4.SetVariable then pcall(C4.SetVariable, C4, name, value) end
   end
@@ -35,7 +36,8 @@ end
 
 local function fire_event(name)
   if has_c4() and C4.FireEvent then
-    pcall(C4.FireEvent, C4, name)
+    local ok, err = pcall(C4.FireEvent, C4, name)
+    if not ok then Log.error("Could not fire " .. name .. ": " .. tostring(err)) end
   end
 end
 
@@ -44,7 +46,10 @@ local DISPLAY_EVENTS = { [2] = "Screensaver Started", [4] = "Home Screen Shown" 
 
 function C4Driver.set_attention_state(state)
   local display = DISPLAY_STATES[state]
-  if not display or state == Companion.attention_state then return end
+  if state == Companion.attention_state or not display then
+    C4Driver.auto_room_off.report(state)
+    return
+  end
   local previous = Companion.attention_state
   Companion.attention_state = state
   C4Driver.update_property("Display State", display)
@@ -52,6 +57,7 @@ function C4Driver.set_attention_state(state)
   C4Driver.set_variable("POWERED_ON", state ~= 1)
   if C4Driver.MSP then C4Driver.MSP.publish() end
   C4Driver.players.display_changed(state)
+  C4Driver.auto_room_off.report(state)
   if previous == nil then return end
   if (previous == 1) ~= (state == 1) then
     fire_event(state == 1 and "Powered Off" or "Powered On")
@@ -65,6 +71,7 @@ function C4Driver.note_companion_session(state)
   Companion.session_connected = connected
   C4Driver.set_variable("CONNECTED", connected)
   if not connected then
+    C4Driver.auto_room_off.suspend()
     Companion.held_button = nil
     C4Driver.cancel_timer(Companion.hold_release_timer)
   end
@@ -366,6 +373,7 @@ end
 
 function MSP.room_source_changed(room_id, device_id)
   schedule_direct_watch_handoff(room_id, device_id)
+  C4Driver.auto_room_off.source_changed(room_id, device_id)
   if C4Driver.media_service() and MSP.is_own_device(device_id) then
     MSP.room_bar(MSP.now_playing(), room_id)
   end
@@ -577,6 +585,7 @@ function C4Driver.set_playback_state(state)
   local proxy_state = PROXY_PLAY_STATES[state] or "STOP"
   if proxy_state ~= Companion.proxy_play_state then
     Companion.proxy_play_state = proxy_state
+    C4Driver.auto_room_off.playback_changed()
     if C4Driver.media_service() then MSP.publish() else send_to_player_proxy(proxy_state) end
     fire_event(PROXY_PLAY_EVENTS[proxy_state])
   end
@@ -633,7 +642,11 @@ function C4Driver.handle_airplay_mrp_update(update)
   if type(update) ~= "table" then
     return
   end
+  local previous = Companion.proxy_play_state
   MSP.publish_once(function() C4Driver.players.update(update) end)
+  if previous == Companion.proxy_play_state and (update.playback_state or (update.client and update.event)) then
+    C4Driver.auto_room_off.playback_changed()
+  end
 end
 
 function C4Driver.merge_now_playing(current, update)
@@ -683,6 +696,7 @@ function C4Driver.apply_airplay_mrp_update(update)
 end
 
 return {
+  display_states = DISPLAY_STATES,
   fire_event = fire_event,
   send_to_player_proxy = send_to_player_proxy,
   MSP = MSP,
