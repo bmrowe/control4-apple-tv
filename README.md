@@ -54,6 +54,18 @@ set `After Mini App Launch = Select Native Apple TV Driver` and pick the native
 device in `Native Apple TV Driver` (run `Refresh Native Apple TV Drivers` first).
 Keep the native source in the room's Watch menu.
 
+## Watch menu (voice build)
+
+If **Watch → Apple TV** opens the app list but leaves the TV off, set
+`Activate Apple TV When Browsing Apps` to `True`. The room selects Apple TV
+and the list stays open. You can use the remote without choosing an app.
+To wake a sleeping Apple TV, also enable `Send Menu Tap on ON`. That tap can
+go back a screen if Apple TV is already awake.
+
+The new setting defaults to `False`. Enable it only where needed. Any Navigator
+that requests the app list for a room can turn it on or switch its source,
+including during a background refresh.
+
 ## Mini Apps
 
 Bind Universal Minidrivers to the `MiniApp` inputs on the App Switcher proxy. Selecting

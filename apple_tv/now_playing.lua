@@ -108,11 +108,13 @@ local function send_to_player_proxy(command, params, ...)
   send_to_player_proxy_binding(PLAYER_PROXY, command, params, ...)
 end
 
+local last_browse_select = {}
 local MSP = { proxy = PLAYER_PROXY, switch = 5002, switch_input = 1002, icon_queue = {},
   icon_queued = {}, icon_missing = {}, proxy_ids = {} }
 C4Driver.MSP = MSP
 
 function MSP.forget_lookups()
+  last_browse_select = {}
   MSP.proxy_ids = {}
   C4Driver.is_media_service = nil
   C4Driver.file_stem = nil
@@ -293,17 +295,23 @@ function MSP.room_source_changed(room_id, device_id)
   end
 end
 
-function MSP.put_room_on_device(room_id)
+function MSP.put_room_on_device(room_id, browsing)
   room_id = tonumber(room_id)
   local own = MSP.proxy_id(MSP.proxy)
-  if not (room_id and room_id ~= 0 and own and has_c4() and C4.SendToDevice) then return end
+  if not (room_id and room_id > 0 and room_id % 1 == 0 and own and has_c4() and C4.SendToDevice) then return end
   local current = (C4MiniApps.room_sources or {})[room_id]
   if C4.GetDeviceVariable then
     local ok, value = pcall(function() return C4:GetDeviceVariable(room_id, 1000) end)
     if ok then current = tonumber(value) end
   end
   if MSP.is_own_device(current) then return end
-  Log.debug("room " .. room_id .. " to the Apple TV, to open an app")
+  if browsing then
+    -- Halo Touch can request the list twice before Director reports the new source.
+    local now, last = C4Driver.now_ms(), last_browse_select[room_id]
+    if last and now >= last and now - last < 1000 then return end
+    last_browse_select[room_id] = now
+  end
+  Log.debug("room " .. room_id .. " to the Apple TV")
   C4:SendToDevice(room_id, "SELECT_VIDEO_DEVICE", { deviceid = own })
 end
 
@@ -404,6 +412,10 @@ function MSP.proxy_command(command, params, args)
   params = params or {}
   if command == "Browse" then
     MSP.data_received(params, MSP.browse_list())
+    if params.NAVID and params.SEQ and not C4Driver.repair.lost and
+       Properties and Properties["Activate Apple TV When Browsing Apps"] == "True" then
+      MSP.put_room_on_device(params.ROOMID, true)
+    end
   elseif command == "OpenApp" then
     local id = (args or {}).id or MSP.nav_args(params).id
     local choice = tostring(id or ""):match("^repair:(%w+)$")

@@ -34,6 +34,17 @@ VOICE_CAPABILITY = "\n        <push-to-talk>True</push-to-talk>"
 
 VOICE_PROPERTIES = """
             <property>
+                <name>Activate Apple TV When Browsing Apps</name>
+                <type>LIST</type>
+                <items>
+                    <item>False</item>
+                    <item>True</item>
+                </items>
+                <default>False</default>
+                <readonly>false</readonly>
+                <tooltip>Select Apple TV as the room source when a Navigator requests the app list. This can turn on the room or switch sources without launching an app. Use Send Menu Tap on ON to wake a sleeping Apple TV.</tooltip>
+            </property>
+            <property>
                 <name>Apple TV Selector</name>
                 <type>DYNAMIC_LIST</type>
                 <readonly>false</readonly>
