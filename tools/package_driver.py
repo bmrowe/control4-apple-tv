@@ -34,6 +34,18 @@ VOICE_CAPABILITY = "\n        <push-to-talk>True</push-to-talk>"
 
 VOICE_PROPERTIES = """
             <property>
+                <name>Watch Menu Options</name>
+                <type>LIST</type>
+                <items>
+                    <item>Apps Only</item>
+                    <item>Direct Selection Only</item>
+                    <item>Both</item>
+                </items>
+                <default>Apps Only</default>
+                <readonly>false</readonly>
+                <tooltip>Choose the picker, Apple TV Direct, or both in rooms with both video sources. Changing this mode reapplies visibility. Direct selection wakes the Apple TV without launching an app. Refresh Navigators after changing.</tooltip>
+            </property>
+            <property>
                 <name>Apple TV Selector</name>
                 <type>DYNAMIC_LIST</type>
                 <readonly>false</readonly>
@@ -53,9 +65,10 @@ def replace_once(text: str, pattern: str, replacement: str, what: str) -> str:
     return new_text
 
 
-MSP_PROXIES = """<proxies qty="2">
+MSP_PROXIES = """<proxies qty="3">
         <proxy proxybindingid="5001" name="Apple TV" primary="True" image_source="c4z" large_image="icons/device_lg.png" small_image="icons/device_sm.png">media_service</proxy>
         <proxy proxybindingid="5002" name="Apple TV App Switcher" image_source="c4z" large_image="icons/apps_lg.png" small_image="icons/apps_sm.png">avswitch</proxy>
+        <proxy proxybindingid="5003" name="Apple TV Direct" image_source="c4z" large_image="icons/device_lg.png" small_image="icons/device_sm.png">media_player</proxy>
     </proxies>"""
 
 MSP_ICON_SIZES = (20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120, 130, 140, 300, 512, 1024)
@@ -104,6 +117,12 @@ def msp_capabilities(asset_prefix: str, display_option: str) -> str:
         <media_type proxybindingid="5002">2</media_type>
         <can_select proxybindingid="5002">True</can_select>
         <ui_selects_device proxybindingid="5002">False</ui_selects_device>
+        <media_type proxybindingid="5003">2</media_type>
+        <can_select proxybindingid="5003">True</can_select>
+        <ui_selects_device proxybindingid="5003">False</ui_selects_device>
+        <has_menu proxybindingid="5003">True</has_menu>
+        <has_play proxybindingid="5003">True</has_play>
+        <has_pause proxybindingid="5003">True</has_pause>
         <digital_audio_support>False</digital_audio_support>
         <has_discrete_volume_control>False</has_discrete_volume_control>
         <has_up_down_volume_control>False</has_up_down_volume_control>
@@ -213,6 +232,11 @@ def msp_connections(mini_apps: str) -> str:
     return "<connections>" + "".join((
         msp_connection(5001, "Apple TV", 2, False, ("MediaService",)),
         msp_connection(5002, "AVSWITCH", 2, False, ("AVSWITCH",)),
+        msp_connection(5003, "MEDIA_PLAYER", 2, False, ("MEDIA_PLAYER",)),
+        msp_connection(2003, "Direct Video to App Switcher", 5, False, ("HDMI",), 5003, 57003, video=True),
+        msp_connection(1003, "App Switcher Direct Video", 5, True, ("HDMI",), 5002, 57003),
+        msp_connection(4003, "Direct Audio to App Switcher", 6, False, AUDIO_IN, 5003, 57005, audio=True),
+        msp_connection(3003, "App Switcher Direct Audio", 6, True, AUDIO_IN, 5002, 57005),
         msp_connection(2002, "Apple TV Video to App Switcher", 5, False, ("HDMI",), 5001, 57002, video=True),
         msp_connection(1002, "App Switcher Video from Apple TV", 5, True, ("HDMI",), 5002, 57002),
         msp_connection(4002, "Apple TV Audio to App Switcher", 6, False, AUDIO_IN, 5001, 57004, audio=True),
