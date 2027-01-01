@@ -130,7 +130,11 @@ end
 function C4Driver.refresh_project()
   MSP.forget_lookups()
   C4MiniApps.register_rooms()
-  if not Voice.enabled() then C4MiniApps.refresh_native_apple_tv_drivers() end
+  if C4Driver.media_service() then
+    MSP.configure_watch(Properties["Watch Menu Options"] or "Apps Only", true)
+  elseif not Voice.enabled() then
+    C4MiniApps.refresh_native_apple_tv_drivers()
+  end
 end
 
 function C4Driver.schedule_project_refresh()
@@ -145,6 +149,7 @@ function C4Driver.late_init()
   if C4MiniApps.USES_DEDICATED_SWITCHER then
     C4MiniApps.hide_proxy_in_all_rooms(C4MiniApps.SWITCHER_PROXY)
   end
+  if C4Driver.media_service() then C4Driver.schedule_project_refresh() end
   C4MiniApps.register_rooms()
   C4Driver.add_variables()
   Voice.init()
@@ -204,6 +209,10 @@ OPC.Launch_App = function(value)
   C4Driver.on_launch_app_picked(value)
 end
 
+OPC.Watch_Menu_Options = function(value)
+  MSP.configure_watch(value, not C4Driver.properties_replayed)
+end
+
 OPC.Apple_TV_Selector = function(value)
   Voice.activate(value)
 end
@@ -237,6 +246,7 @@ local function rfp_handler(idBinding, strCommand, tParams, args)
 end
 RFP[5001] = rfp_handler
 RFP[5002] = rfp_handler
+RFP[5003] = rfp_handler
 for _bid = 3101, 3125 do
   RFP[_bid] = rfp_handler
 end

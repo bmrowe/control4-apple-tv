@@ -28,7 +28,7 @@ recreates the Apple TV device when it updates from Control4's own driver or from
 stay, but for each Apple TV you need to:
 
 1. Before updating, note where its AV Outs go and disconnect them.
-2. After updating, connect the App Switcher's `HDMI Out` (and `Audio Out`, if you used it)
+2. After updating, connect the switcher proxy's `HDMI Out` (and `Audio Out`, if you used it)
    to the same inputs.
 3. Check the room's Watch list and any programming that used the Apple TV, and refresh
    Navigators.
@@ -54,9 +54,43 @@ set `After Mini App Launch = Select Native Apple TV Driver` and pick the native
 device in `Native Apple TV Driver` (run `Refresh Native Apple TV Drivers` first).
 Keep the native source in the room's Watch menu.
 
+## Watch menu (voice build)
+
+The standard build already lets you select Apple TV directly from Watch
+without choosing an app. The voice build now offers the same option
+alongside its app picker. The standard build is unchanged.
+
+In Composer, set `Watch Menu Options` on the Apple TV driver and refresh
+Navigators. The setting applies in each room where both Apple TV sources are
+available through the video path, including rooms served by a rack switch.
+Changing the setting reapplies visibility. Restarts preserve later changes
+you make in each room's Navigator tab.
+
+| Setting | Watch entries |
+|---|---|
+| Apps Only (default) | The app picker |
+| Direct Selection Only | A shortcut to wake and control Apple TV |
+| Both | The picker and the shortcut |
+
+The voice build has three proxies. Leave all HDMI and Mini App connections on
+`Apple TV App Switcher` (5002), which stays hidden. `Apple TV` (5001) opens
+the picker. `Apple TV Direct` (5003) is the shortcut. Existing projects may
+retain the earlier shortcut name. You can rename it in Composer.
+The separate Apple TV Mini App opens Apple's TV app.
+
+Back up before updating. When upgrading from a two-proxy voice build, complete
+the Director restart before checking the new source. On a CORE 5 the driver
+reported the new version before the restart created proxy 5003. Until that
+proxy exists, the driver keeps the picker visible. Verify the HDMI and Mini App
+connections and refresh Navigators after the restart.
+
+Selecting the shortcut routes the room to the main Apple TV source and sends
+Wake. It leaves the current app alone, so you may see your last screen.
+No additional driver, pairing or Mini App binding is required.
+
 ## Mini Apps
 
-Bind Universal Minidrivers to the `MiniApp` inputs on the App Switcher proxy. Selecting
+Bind Universal Minidrivers to the `MiniApp` inputs on the child switcher proxy. Selecting
 one launches the matching Apple TV app, matched against the app list by name, bundle
 id and common aliases (Netflix, YouTube, DirecTV, Hulu, Disney+, Max, Peacock, Prime
 Video and others).
@@ -99,7 +133,7 @@ Composer.
   By ID
 
 Now playing needs the AirPlay pairing. With the voice build, Navigators show the title and
-artwork, and selecting the Apple TV lists its apps to open. Navigators don't draw media info
+artwork, and the app picker lists installed apps. Navigators don't draw media info
 for the standard build's kind of device, so use the variables and events there.
 
 ## Development
