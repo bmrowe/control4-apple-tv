@@ -189,7 +189,6 @@ end
 function Players.update(update)
   if update.event then return events[update.event](update) end
   if update.client then return state_changed(update) end
-  -- The display proxy can retain PLAY across reconnects. Only trust this session.
   if not Players.has_player_states and update.playback_state and update.playback_state ~= 0 then
     Players.unscoped_state = update.playback_state
   end
