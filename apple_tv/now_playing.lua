@@ -555,7 +555,11 @@ function C4Driver.handle_airplay_mrp_update(update)
   if type(update) ~= "table" then
     return
   end
+  local previous = Companion.proxy_play_state
   MSP.publish_once(function() C4Driver.players.update(update) end)
+  if previous == Companion.proxy_play_state and update.client and (update.playback_state or update.event) then
+    C4Driver.auto_room_off.playback_changed()
+  end
 end
 
 function C4Driver.merge_now_playing(current, update)

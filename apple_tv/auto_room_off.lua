@@ -19,7 +19,7 @@ local function delay()
   if state ~= "Asleep" and state ~= "Screensaver" then return end
   if not (Companion.session_connected and observed == Companion.attention_state) then return end
   if mode ~= state and mode ~= "Screensaver or Asleep" then return end
-  if state == "Screensaver" and Companion.proxy_play_state == "PLAY" then return end
+  if state == "Screensaver" and Driver.players.any_playing() then return end
   local minutes = tonumber(Properties[state .. " Room Off Delay"])
   if state == "Asleep" then return math.max(0, math.min(60, minutes or 1)) end
   return math.max(1, math.min(180, minutes or 15))
@@ -174,7 +174,7 @@ end
 
 function Auto.playback_changed()
   if modes[observed or suspended] ~= "Screensaver" then return end
-  if Companion.proxy_play_state == "PLAY" then
+  if Driver.players.any_playing() then
     clear_rooms()
   else
     Auto.refresh()

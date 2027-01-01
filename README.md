@@ -83,9 +83,12 @@ It defaults to `Disabled`. The screensaver delay is 1–180 minutes (default 15)
 The sleep delay is 0–60 minutes (default 1). Set it to 0 for immediate Room Off. In combined
 mode, sleep replaces the screensaver countdown with the sleep delay.
 
-Each room has its own countdown. Playback prevents a screensaver countdown
-and cancels one already in progress. Pausing or stopping playback starts
-the full delay if the screensaver is still active.
+Each room has its own countdown. **Playback protection requires AirPlay pairing.**
+Without it, the driver cannot detect playback and the room can turn off while
+music is playing. With AirPlay paired, playback in any app, including background
+music, prevents a screensaver countdown and cancels one already in progress.
+Pausing or stopping the last playing app starts the full delay if the
+screensaver is still active.
 
 Changing sources or leaving the selected display state cancels the countdown.
 A disconnect pauses it until the Apple TV confirms the same state on reconnect.

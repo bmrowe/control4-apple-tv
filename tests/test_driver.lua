@@ -6690,6 +6690,67 @@ function tests.auto_room_off_sleep_snapshot_does_not_undo_selection()
   end)
 end
 
+local function app_playback(driver, app, state)
+  driver.handle_airplay_mrp_update({client = app, app_bundle = app, player = "main", playback_state = state})
+end
+
+function tests.auto_room_off_uses_background_pause_after_a_launch()
+  for _, pause_first in ipairs({true, false}) do
+    with_auto_room_off(function(env, driver, display)
+      driver.players.forget()
+      env.setting("Auto Room Off", "Screensaver")
+      driver.handle_airplay_mrp_update({event = "active_client", client = "music"})
+      app_playback(driver, "music", 1)
+      driver.players.app_opened("video")
+      if pause_first then app_playback(driver, "music", 2) end
+      display(2)
+      if not pause_first then
+        assert_eq(env.timer(11), nil, "still playing under the screensaver")
+        app_playback(driver, "music", 2)
+      end
+      assert(env.timer(11), "a stale foreground play state cannot prevent Room Off")
+      env.timer(11).fire()
+      assert_eq(env.device[1][2], "ROOM_OFF")
+    end)
+  end
+end
+
+function tests.auto_room_off_protects_every_playing_app_until_the_last_one_stops()
+  with_auto_room_off(function(env, driver, display)
+    env.setting("Auto Room Off", "Screensaver")
+    driver.handle_airplay_mrp_update({event = "active_client", client = "video"})
+    app_playback(driver, "video", 2)
+    app_playback(driver, "music", 1)
+    display(2)
+    assert_eq(env.timer(11), nil, "paused foreground, playing background")
+    app_playback(driver, "second", 5)
+    app_playback(driver, "music", 2)
+    assert_eq(env.timer(11), nil, "another app is seeking")
+    driver.handle_airplay_mrp_update({event = "remove_client", client = "second"})
+    local paused = assert(env.timer(11), "removing the last playing client starts countdown")
+    app_playback(driver, "music", 1)
+    assert_eq(env.timer(11), nil, "background resume cancels countdown")
+    paused.fire()
+    assert_eq(#env.device, 0)
+    driver.handle_airplay_mrp_update({event = "remove_player", client = "music", player = "main"})
+    assert(env.timer(11), "removing the last playing player starts countdown")
+  end)
+end
+
+function tests.auto_room_off_uses_the_selected_player_when_an_app_names_one()
+  with_auto_room_off(function(env, driver, display)
+    env.setting("Auto Room Off", "Screensaver")
+    app_playback(driver, "music", 1)
+    driver.handle_airplay_mrp_update({client = "music", player = "menu", playback_state = 2})
+    display(2)
+    assert_eq(env.timer(11), nil, "an unselected menu cannot hide playing music")
+    driver.handle_airplay_mrp_update({event = "active_player", client = "music", player = "menu"})
+    assert(env.timer(11), "ignore the old player once the app selects the paused menu")
+    driver.handle_airplay_mrp_update({event = "active_player", client = "music", player = "main"})
+    assert_eq(env.timer(11), nil, "the selected player is playing")
+  end)
+end
+
 function tests.auto_room_off_waits_for_screensaver_playback_to_stop()
   with_auto_room_off(function(env, driver, display)
     env.setting("Auto Room Off", "Screensaver")

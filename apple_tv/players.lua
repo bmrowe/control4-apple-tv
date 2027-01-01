@@ -3,7 +3,7 @@ local C4Driver, Log = shared.C4Driver, shared.Log
 local Companion = require("apple_tv.companion").Companion
 local MSP = require("apple_tv.now_playing").MSP
 
-local PLAYING, STOPPED = 1, 3
+local PLAYING, STOPPED, SEEKING = 1, 3, 5
 local SCREENSAVER, HOME_SCREEN = 2, 4
 local NO_APP = ""
 local LAUNCH_SETTLE_MS = 10000
@@ -16,6 +16,7 @@ C4Driver.players = Players
 
 function Players.connection_reset()
   Players.clients = {}
+  Players.has_player_states = nil
   Players.active = nil
 end
 
@@ -39,6 +40,18 @@ end
 
 local function current_player(client)
   return client.players[client.active_player or client.latest_player]
+end
+
+function Players.any_playing()
+  if not Players.has_player_states then return Companion.proxy_play_state == "PLAY" end
+  for _, client in pairs(Players.clients) do
+    for id, player in pairs(client.players) do
+      if not client.active_player or id == client.active_player then
+        if player.playback_state == PLAYING or player.playback_state == SEEKING then return true end
+      end
+    end
+  end
+  return false
 end
 
 local function is_playing(client)
@@ -150,7 +163,10 @@ local function state_changed(update)
   client.players[id] = player
   if not client.active_player then client.latest_player = id end
   player.now_playing = C4Driver.merge_now_playing(player.now_playing, update) or player.now_playing
-  if update.playback_state and update.playback_state ~= 0 then player.playback_state = update.playback_state end
+  if update.playback_state and update.playback_state ~= 0 then
+    Players.has_player_states = true
+    player.playback_state = update.playback_state
+  end
 
   if player ~= current_player(client) then return end
   if is_shown(client) then
