@@ -17,7 +17,9 @@ C4Driver.players = Players
 function Players.connection_reset()
   Players.clients = {}
   Players.has_player_states = nil
+  Players.unscoped_state = nil
   Players.active = nil
+  C4Driver.auto_room_off.playback_changed()
 end
 
 function Players.forget()
@@ -43,7 +45,7 @@ local function current_player(client)
 end
 
 function Players.any_playing()
-  if not Players.has_player_states then return Companion.proxy_play_state == "PLAY" end
+  if Players.unscoped_state == PLAYING or Players.unscoped_state == SEEKING then return true end
   for _, client in pairs(Players.clients) do
     for id, player in pairs(client.players) do
       if not client.active_player or id == client.active_player then
@@ -165,6 +167,7 @@ local function state_changed(update)
   player.now_playing = C4Driver.merge_now_playing(player.now_playing, update) or player.now_playing
   if update.playback_state and update.playback_state ~= 0 then
     Players.has_player_states = true
+    Players.unscoped_state = nil
     player.playback_state = update.playback_state
   end
 
@@ -186,6 +189,10 @@ end
 function Players.update(update)
   if update.event then return events[update.event](update) end
   if update.client then return state_changed(update) end
+  -- The display proxy can retain PLAY across reconnects. Only trust this session.
+  if not Players.has_player_states and update.playback_state and update.playback_state ~= 0 then
+    Players.unscoped_state = update.playback_state
+  end
   return C4Driver.apply_airplay_mrp_update(update)
 end
 
