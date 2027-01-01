@@ -78,11 +78,9 @@ the picker. `Apple TV Direct` (5003) is the shortcut. Existing projects may
 retain the earlier shortcut name. You can rename it in Composer.
 The separate Apple TV Mini App opens Apple's TV app.
 
-Back up before updating. When upgrading from a two-proxy voice build, complete
-the Director restart before checking the new source. On a CORE 5 the driver
-reported the new version before the restart created proxy 5003. Until that
-proxy exists, the driver keeps the picker visible. Verify the HDMI and Mini App
-connections and refresh Navigators after the restart.
+Back up before updating, and restart Director if asked. If `Apple TV Direct`
+doesn't appear after you refresh Navigators, restart Director. Until it exists,
+the driver keeps the picker visible.
 
 Selecting the shortcut routes the room to the main Apple TV source and sends
 Wake. It leaves the current app alone, so you may see your last screen.
