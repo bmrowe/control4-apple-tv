@@ -773,6 +773,9 @@ function C4MiniApps.hide_proxy_in_all_rooms(binding_id)
   end
 end
 
+C4MiniApps.ROOM_AUDIO_DEVICE = 1001
+C4MiniApps.ROOM_VIDEO_DEVICE = 1002
+
 function C4MiniApps.register_rooms()
   if not (has_c4() and C4.GetDevicesByC4iName and C4.GetDeviceVariable) then
     return
@@ -785,6 +788,9 @@ function C4MiniApps.register_rooms()
     RegisterVariableListener(room_id, 1000, function(idDevice, _, strValue)
       C4MiniApps.room_sources[idDevice] = tonumber(strValue) or 0
       if C4Driver.MSP then C4Driver.MSP.room_source_changed(idDevice, strValue) end
+    end)
+    RegisterVariableListener(room_id, C4MiniApps.ROOM_AUDIO_DEVICE, function(idDevice, _, strValue)
+      if C4Driver.MSP then C4Driver.MSP.room_audio_changed(idDevice, strValue) end
     end)
   end
 end

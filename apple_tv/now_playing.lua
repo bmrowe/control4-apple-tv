@@ -371,6 +371,15 @@ function MSP.room_source_changed(room_id, device_id)
   end
 end
 
+function MSP.room_audio_changed(room_id, device_id)
+  if not MSP.direct_enabled() then return end
+  local player = MSP.proxy_id(MSP.proxy)
+  if not player or tonumber(device_id) ~= player then return end
+  local ok, video = pcall(C4.GetDeviceVariable, C4, room_id, C4MiniApps.ROOM_VIDEO_DEVICE)
+  if not ok or tonumber(video) ~= player then return end
+  C4:SendToDevice(room_id, "SELECT_VIDEO_DEVICE", { deviceid = player })
+end
+
 function MSP.put_room_on_device(room_id)
   room_id = tonumber(room_id)
   local own = MSP.proxy_id(MSP.proxy)

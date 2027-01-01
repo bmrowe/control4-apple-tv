@@ -6594,6 +6594,37 @@ function tests.direct_watch_returns_control_without_launching_an_app()
   end)
 end
 
+function tests.opening_the_app_list_does_not_leave_the_room_listening()
+  with_msp_c4(function(env)
+    local MiniApps, saved_listener = Driver.C4MiniApps, RegisterVariableListener
+    local listeners, video = {}, 201
+    C4.GetDevicesByC4iName = function() return { [11] = "Den" } end
+    C4.GetDeviceVariable = function(_, _, var) return var == 1002 and video or 201 end
+    RegisterVariableListener = function(room, var, fn) listeners[room .. ":" .. var] = fn end
+    local ok, err = pcall(function()
+      MiniApps.register_rooms()
+      local audio_changed = assert(listeners["11:1001"])
+      audio_changed(11, 1001, "201")
+      assert_eq(#env.device, 0, "no direct entry to collide with")
+      Properties["Watch Menu Options"] = "Both"
+      audio_changed(11, 1001, "0")
+      audio_changed(11, 1001, "999")
+      assert_eq(#env.device, 0, "other audio is left alone")
+      video = 0
+      audio_changed(11, 1001, "201")
+      assert_eq(#env.device, 0, "browsing never turns on video")
+      video = 201
+      audio_changed(11, 1001, "201")
+      assert_eq(#env.device, 1)
+      assert_eq(env.device[1][1], 11)
+      assert_eq(env.device[1][2], "SELECT_VIDEO_DEVICE")
+      assert_eq(env.device[1][3].deviceid, 201)
+    end)
+    RegisterVariableListener = saved_listener
+    if not ok then error(err, 0) end
+  end)
+end
+
 local function watch_rooms(env, routes)
   C4.RoomGetId = function() return 99 end
   C4.GetDevicesByC4iName = function() return { [11] = "TV", [12] = "Bedroom", [99] = "Rack" } end
