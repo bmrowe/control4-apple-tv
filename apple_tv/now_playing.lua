@@ -299,6 +299,16 @@ function MSP.direct_enabled()
   return (mode == "Both" or mode == "Direct Selection Only") and C4Driver.media_service()
 end
 
+local function has_source(sources, id)
+  return id and (sources[id] or sources[tostring(id)])
+end
+
+local function watch_visible(room, device, visible)
+  C4:SendToDevice(room, "SET_DEVICE_HIDDEN_STATE", {
+    PROXY_GROUP = "OrderedWatchList", DEVICE_ID = device, IS_HIDDEN = not visible,
+  })
+end
+
 function MSP.configure_watch(mode, initializing)
   if not C4Driver.media_service() then return end
   local player, direct = MSP.proxy_id(MSP.proxy), MSP.proxy_id(MSP.direct)
@@ -306,22 +316,33 @@ function MSP.configure_watch(mode, initializing)
   if not direct and mode ~= "Apps Only" then
     Log.error("Direct Watch source missing. Keeping the app picker available.")
   end
-  local room = tonumber(C4:RoomGetId())
-  if not room or room <= 0 then
-    Log.error("Cannot find the Apple TV room. Set Watch visibility in the room's Navigator tab.")
+  if not (C4.RoomGetVideoDevices and C4.GetDevicesByC4iName) then
+    Log.error("Cannot read video sources. Set Watch visibility in Navigator.")
     return
   end
-  local function show(id, visible)
-    C4:SendToDevice(room, "SET_DEVICE_HIDDEN_STATE", {
-      PROXY_GROUP = "OrderedWatchList", DEVICE_ID = id, IS_HIDDEN = not visible,
-    })
+  local applied = Driver.state.watch_rooms or {}
+  local selection = table.concat({player, direct or 0, mode}, ":")
+  local changed = false
+  for id in pairs(C4:GetDevicesByC4iName("roomdevice.c4i") or {}) do
+    local room, key = tonumber(id), tostring(id)
+    local sources = C4:RoomGetVideoDevices(room)
+    if sources and has_source(sources, player) and applied[key] ~= selection then
+      if has_source(sources, direct) then
+        if mode ~= "Apps Only" or applied[key] then
+          watch_visible(room, player, mode ~= "Direct Selection Only")
+        end
+        watch_visible(room, direct, mode ~= "Apps Only")
+        applied[key] = selection
+        changed = true
+      elseif not direct and not initializing and mode == "Direct Selection Only" then
+        watch_visible(room, player, true)
+      end
+    end
   end
-  local preserve_picker_visibility = initializing and mode == "Apps Only"
-  if not preserve_picker_visibility then
-    show(player, not direct or mode ~= "Direct Selection Only")
+  if changed then
+    Driver.state.watch_rooms = applied
+    Storage.save(Driver.state)
   end
-  if direct then show(direct, mode ~= "Apps Only") end
-  Log.output("Watch Menu Options: " .. mode .. " in room " .. room)
 end
 
 local function schedule_direct_watch_handoff(room, source)

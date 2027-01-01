@@ -6495,7 +6495,7 @@ local function with_msp_c4(body)
     GetBoundConsumerDevices = function(_, id, binding)
       if id ~= 1150 then return {} end
       return binding == 5001 and { [201] = "Apple TV" } or binding == 5002 and { [202] = "Switcher" }
-        or binding == 5003 and { [203] = "Apple TV" } or {}
+        or binding == 5003 and { [203] = "Apple TV Direct" } or {}
     end,
     GetDeviceVariable = function(_, room, var) return var == 1000 and env.variables[room] or nil end,
     Base64Encode = function(_, s) return "b64:" .. s end,
@@ -6594,35 +6594,63 @@ function tests.direct_watch_returns_control_without_launching_an_app()
   end)
 end
 
-function tests.direct_watch_visibility_only_changes_the_driver_room()
+local function watch_rooms(env, routes)
+  C4.RoomGetId = function() return 99 end
+  C4.GetDevicesByC4iName = function() return { [11] = "TV", [12] = "Bedroom", [99] = "Rack" } end
+  C4.RoomGetVideoDevices = function(_, room) return routes[room] end
+  Driver.Storage.save = function(state)
+    env.saves = (env.saves or 0) + 1
+    env.saved = state.watch_rooms
+  end
+end
+
+function tests.direct_watch_uses_video_routes_and_preserves_installer_changes()
   with_msp_c4(function(env)
-    C4.RoomGetId = function() return 11 end
+    local configure = Driver.C4Driver.MSP.configure_watch
+    watch_rooms(env, { [11] = { ["201"]="HDMI", ["203"]="HDMI" }, [12] = { [201]="HDMI", [203]="HDMI" } })
     for _, mode in ipairs({"Both", "Direct Selection Only", "Apps Only"}) do
-      Driver.C4Driver.MSP.configure_watch(mode)
-      local player, direct = env.device[#env.device-1], env.device[#env.device]
-      assert_eq(player[1], 11)
-      assert_eq(direct[1], 11)
-      assert_eq(player[3].DEVICE_ID, 201)
-      assert_eq(direct[3].DEVICE_ID, 203)
-      assert_eq(player[3].PROXY_GROUP, "OrderedWatchList")
-      assert_eq(direct[3].PROXY_GROUP, "OrderedWatchList")
-      assert_eq(player[3].IS_HIDDEN, mode == "Direct Selection Only")
-      assert_eq(direct[3].IS_HIDDEN, mode == "Apps Only")
+      env.device = {}
+      configure(mode)
+      assert_eq(#env.device, 4)
+      local seen = {}
+      for _, action in ipairs(env.device) do
+        local room, params = action[1], action[3]
+        assert_eq(action[2], "SET_DEVICE_HIDDEN_STATE")
+        assert_eq(params.PROXY_GROUP, "OrderedWatchList")
+        seen[room .. "/" .. params.DEVICE_ID] = params.IS_HIDDEN
+      end
+      for _, room in ipairs({11,12}) do
+        assert_eq(seen[room .. "/201"], mode == "Direct Selection Only")
+        assert_eq(seen[room .. "/203"], mode == "Apps Only")
+      end
+      Driver.state = { watch_rooms = env.saved }
+      Driver.C4Driver.MSP.forget_lookups()
+      configure(mode, true)
+      configure(mode)
+      assert_eq(#env.device, 4, "no visibility writes on reload or unchanged property")
     end
+    assert_eq(env.saves, 3)
   end)
 end
 
-function tests.direct_watch_reapplies_apps_only_after_proxy_creation()
+function tests.direct_watch_applies_defaults_only_when_both_routes_appear()
   with_msp_c4(function(env)
-    C4.RoomGetId = function() return 11 end
-    Properties["Watch Menu Options"] = "Apps Only"
-    Driver.C4Driver.refresh_project()
+    local routes = { [11] = { [201]="HDMI" }, [12] = { [203]="HDMI" } }
+    watch_rooms(env, routes)
+    local configure = Driver.C4Driver.MSP.configure_watch
+    configure("Apps Only", true)
+    assert_eq(#env.device, 0)
+    routes[11][203] = "HDMI"
+    configure("Apps Only", true)
     assert_eq(#env.device, 1, "leave original picker visibility alone")
-    local hide = env.device[1]
-    assert_eq(hide[1], 11)
-    assert_eq(hide[3].DEVICE_ID, 203)
-    assert_eq(hide[3].PROXY_GROUP, "OrderedWatchList")
-    assert_eq(hide[3].IS_HIDDEN, true)
+    assert_eq(env.device[1][1], 11)
+    assert_eq(env.device[1][3].DEVICE_ID, 203)
+    assert_eq(env.device[1][3].IS_HIDDEN, true)
+    routes[12][201] = "HDMI"
+    configure("Apps Only", true)
+    assert_eq(#env.device, 2)
+    assert_eq(env.device[2][1], 12)
+    assert_eq(env.device[2][3].DEVICE_ID, 203)
   end)
 end
 
@@ -6647,7 +6675,7 @@ end
 function tests.direct_watch_missing_proxy_keeps_the_picker_available()
   with_msp_c4(function(env)
     local msp = Driver.C4Driver.MSP
-    C4.RoomGetId = function() return 11 end
+    watch_rooms(env, { [11] = { [201]="HDMI" } })
     local consumers = C4.GetBoundConsumerDevices
     C4.GetBoundConsumerDevices = function(self, id, binding)
       if binding == 5003 then return {} end
@@ -6662,11 +6690,9 @@ end
 
 function tests.direct_watch_keeps_the_switcher_out_of_the_watch_menu()
   with_msp_c4(function(env)
-    C4.RoomGetId = function() return 11 end
-    C4.GetDevicesByC4iName = function() return { [11] = "TV Room", [12] = "Bedroom" } end
+    watch_rooms(env, { [11] = { [201]="HDMI", [203]="HDMI" } })
     Properties["Watch Menu Options"] = "Both"
     Driver.C4MiniApps.hide_proxy_in_all_rooms(5002)
-    Driver.C4MiniApps.hide_proxy_in_all_rooms(5003)
     Driver.C4Driver.MSP.configure_watch("Both")
     local shown = {}
     for _, action in ipairs(env.device) do
@@ -6676,7 +6702,8 @@ function tests.direct_watch_keeps_the_switcher_out_of_the_watch_menu()
     assert_eq(shown["11/201"], true)
     assert_eq(shown["11/202"], false)
     assert_eq(shown["11/203"], true)
-    assert_eq(shown["12/203"], false)
+    assert_eq(shown["12/203"], nil)
+    assert_eq(shown["12/202"], false)
     assert_eq(Driver.C4Driver.MSP.is_own_device(203), true)
   end)
 end

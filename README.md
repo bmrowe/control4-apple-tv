@@ -61,7 +61,10 @@ without choosing an app. The voice build now offers the same option
 alongside its app picker. The standard build is unchanged.
 
 In Composer, set `Watch Menu Options` on the Apple TV driver and refresh
-Navigators. This setting controls the Watch menu in the driver's room.
+Navigators. The setting applies in each room where both Apple TV sources are
+available through the video path, including rooms served by a rack switch.
+Changing the setting reapplies visibility. Restarts preserve later changes
+you make in each room's Navigator tab.
 
 | Setting | Watch entries |
 |---|---|
@@ -70,10 +73,9 @@ Navigators. This setting controls the Watch menu in the driver's room.
 | Both | The picker and the shortcut |
 
 The voice build has three proxies. Leave all HDMI and Mini App connections on
-`Apple TV App Switcher` (5002), which stays hidden. Both Watch sources are named
-`Apple TV`. The original media service (5001) opens the picker. The new media
-player (5003) is the shortcut. Director may append a number, such as `Apple TV 2`.
-You can give them different names in Composer.
+`Apple TV App Switcher` (5002), which stays hidden. `Apple TV` (5001) opens
+the picker. `Apple TV Direct` (5003) is the shortcut. Existing projects may
+retain the earlier shortcut name. You can rename it in Composer.
 The separate Apple TV Mini App opens Apple's TV app.
 
 Back up before updating. When upgrading from a two-proxy voice build, complete

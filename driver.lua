@@ -149,10 +149,7 @@ function C4Driver.late_init()
   if C4MiniApps.USES_DEDICATED_SWITCHER then
     C4MiniApps.hide_proxy_in_all_rooms(C4MiniApps.SWITCHER_PROXY)
   end
-  if C4Driver.media_service() and MSP.proxy_id(MSP.direct) then
-    C4MiniApps.hide_proxy_in_all_rooms(MSP.direct)
-    C4Driver.schedule_project_refresh()
-  end
+  if C4Driver.media_service() then C4Driver.schedule_project_refresh() end
   C4MiniApps.register_rooms()
   C4Driver.add_variables()
   Voice.init()

@@ -43,7 +43,7 @@ VOICE_PROPERTIES = """
                 </items>
                 <default>Apps Only</default>
                 <readonly>false</readonly>
-                <tooltip>In this driver's room, show the app picker, a direct Apple TV source, or both. Direct selection wakes the Apple TV without launching an app. Refresh Navigators after changing.</tooltip>
+                <tooltip>Choose the picker, Apple TV Direct, or both in rooms with both video sources. Changing this mode reapplies visibility. Direct selection wakes the Apple TV without launching an app. Refresh Navigators after changing.</tooltip>
             </property>
             <property>
                 <name>Apple TV Selector</name>
@@ -68,7 +68,7 @@ def replace_once(text: str, pattern: str, replacement: str, what: str) -> str:
 MSP_PROXIES = """<proxies qty="3">
         <proxy proxybindingid="5001" name="Apple TV" primary="True" image_source="c4z" large_image="icons/device_lg.png" small_image="icons/device_sm.png">media_service</proxy>
         <proxy proxybindingid="5002" name="Apple TV App Switcher" image_source="c4z" large_image="icons/apps_lg.png" small_image="icons/apps_sm.png">avswitch</proxy>
-        <proxy proxybindingid="5003" name="Apple TV" image_source="c4z" large_image="icons/device_lg.png" small_image="icons/device_sm.png">media_player</proxy>
+        <proxy proxybindingid="5003" name="Apple TV Direct" image_source="c4z" large_image="icons/device_lg.png" small_image="icons/device_sm.png">media_player</proxy>
     </proxies>"""
 
 MSP_ICON_SIZES = (20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120, 130, 140, 300, 512, 1024)
